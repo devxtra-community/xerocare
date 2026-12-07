@@ -664,7 +664,8 @@ plus `/depreciation/charts`.
 Two separate registers:
 
 - **Cheques** (`/accounts/cheques`, `cheques` + `cheque_status_history`) — real cheques
-  that move cash. `type` `ISSUED` / `RECEIVED`; lifecycle `PENDING → DEPOSITED/ISSUED →
+  that move cash. `type` `ISSUED`(`/accounts/cheques`, `cheques` + `che/accounts/chequesque_status_history`) — real cheques
+  that move cash. `type` / `RECEIVED`; lifecycle `PENDING → DEPOSITED/ISSUED →accounts/chequesque_status_history
 CLEARED` or `→ BOUNCED` / `CANCELLED`. Endpoints: list, `summary`, `notifications`,
   create, `PATCH /:id`, `/:id/deposit`, `/:id/issue`, `/:id/clear`, `/:id/bounce`,
   `/:id/cancel`. `dueDate` and `chequeDate` are kept equal; a daily cron notifies Finance
@@ -919,6 +920,7 @@ FINANCE_MANUAL`), `customer_approved_by_name`, `customer_approved_at`,
 ### 13.8 Other service endpoints
 
 Technician performance (`/technicians/:id/performance`), customer service history,
+
 machine `lifetime-cost` / `context` / `yield-history`, `GET /finance/dashboard`,
 `POST /spare-parts/:id/mark-damaged`, `GET /tickets/:id/report` (PDF),
 `GET /tickets/:id/quotation-pdf` and `/completion-bill-pdf`, `send-quotation` /
