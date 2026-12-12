@@ -51,10 +51,17 @@ export default function BranchFilterBar({ onExport, showPeriod = false }: Branch
   const [draft, setDraft] = useState<string[]>(selected);
   const [period, setPeriod] = useState(() => searchParams.get('period') ?? 'this_year');
 
-  const { data: branches = [], isLoading } = useQuery({
-    queryKey: ['branches'],
+  // Do not share the generic `['branches']` key used by the admin dashboard:
+  // that query caches the full API envelope (`{ success, data }`), while this
+  // helper caches only `Branch[]`.  React Query can otherwise hand this component
+  // the envelope and make `filtered.map(...)` crash on manager product pages.
+  const { data: branchData = [], isLoading } = useQuery({
+    queryKey: ['accounts', 'branches'],
     queryFn: () => fetchBranches(),
   });
+  // Keep the picker safe if a stale persisted cache or an unexpected API response
+  // is ever restored. A blank picker is preferable to crashing the whole page.
+  const branches: Branch[] = Array.isArray(branchData) ? branchData : [];
 
   const pushParams = useCallback(
     (ids: string[], per?: string) => {

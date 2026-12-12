@@ -487,7 +487,12 @@ export const getGlobalSales = async (req: Request, res: Response, next: NextFunc
   try {
     const token = req.headers.authorization?.split(' ')[1] || '';
     const period = (req.query.period as string) || '1M';
-    const result = await invoiceAggregationService.getGlobalSales(token, period);
+    const result = await invoiceAggregationService.getGlobalSales(token, {
+      period,
+      year: req.query.year as string | undefined,
+      branchId: req.query.branchId as string | undefined,
+      branchIds: req.query.branchIds as string | undefined,
+    });
     return res.status(200).json({
       success: true,
       data: result,
@@ -503,7 +508,11 @@ export const getGlobalSales = async (req: Request, res: Response, next: NextFunc
 export const getGlobalSalesTotals = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const token = req.headers.authorization?.split(' ')[1] || '';
-    const result = await invoiceAggregationService.getGlobalSalesTotals(token);
+    const result = await invoiceAggregationService.getGlobalSalesTotals(token, {
+      year: req.query.year as string | undefined,
+      branchId: req.query.branchId as string | undefined,
+      branchIds: req.query.branchIds as string | undefined,
+    });
     return res.status(200).json({
       success: true,
       data: result,

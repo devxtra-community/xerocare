@@ -62,6 +62,9 @@ export const sendWhatsappMessage = async (to: string, body: string) => {
     );
   }
 
+  const providerResponse = (await response.json().catch(() => ({}))) as {
+    messages?: Array<{ id?: string }>;
+  };
   logger.info(`[WhatsApp Service] Sent message to ${recipient}`);
-  return { success: true };
+  return { success: true, providerMessageId: providerResponse.messages?.[0]?.id };
 };

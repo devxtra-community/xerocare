@@ -9,6 +9,7 @@ import { Auth } from '../entities/authEntities';
 import { Branch } from '../entities/branchEntity';
 import { LeaveApplication } from '../entities/leaveApplicationEntity';
 import { Payroll } from '../entities/payrollEntity'; // [x] Define `Payroll` entity
+import { PayrollBatch } from '../entities/payrollBatchEntity';
 import { Notification } from '../entities/notificationEntity';
 import { LateMark } from '../entities/lateMarkEntity';
 import { EmployeeDocument } from '../entities/employeeDocumentEntity';
@@ -16,6 +17,7 @@ import { EmployeeDocument } from '../entities/employeeDocumentEntity';
 import { logger } from './logger';
 import { seedAdmin } from '../utils/seedAdmin';
 import { AddNotificationEventId1791763260000 } from '../migrations/1791763260000-AddNotificationEventId';
+import { RepairNotificationEventId1791763260001 } from '../migrations/1791763260001-RepairNotificationEventId';
 
 const EMPLOYEE_DB_POOL_MAX = Number(process.env.EMPLOYEE_DB_POOL_MAX) || 10;
 
@@ -33,11 +35,12 @@ export const Source = new DataSource({
     Branch,
     LeaveApplication,
     Payroll,
+    PayrollBatch,
     Notification,
     LateMark,
     EmployeeDocument,
   ],
-  migrations: [AddNotificationEventId1791763260000],
+  migrations: [AddNotificationEventId1791763260000, RepairNotificationEventId1791763260001],
   migrationsTableName: 'employee_service_migrations',
   // A pool of 1 serializes every concurrent DB-backed request onto a single
   // connection — invoice-list enrichment alone fans out one employee lookup
@@ -66,6 +69,14 @@ export const connectWithRetry = async (initialDelayMs = 2000): Promise<DataSourc
         await Source.initialize();
         logger.info('Database connected successfully.');
 
+        // `migrations` only registers migration classes with TypeORM; it does not
+        // execute them.  Without this call an existing database is left behind
+        // whenever an entity gains a column.  In particular, Notification now
+        // selects event_id and the dashboard header's GET /notifications/my would
+        // fail with "column Notification.event_id does not exist".
+        await Source.runMigrations({ transaction: 'each' });
+        logger.info('Employee service database migrations are up to date.');
+
         // Fresh database (no admin table yet): create the schema from entities.
         const adminTable = await Source.query(`SELECT to_regclass('public.admin') AS tbl;`);
         if (!adminTable[0].tbl) {
@@ -75,6 +86,37 @@ export const connectWithRetry = async (initialDelayMs = 2000): Promise<DataSourc
         }
 
         // Run SQL migration to add job values to employee job enums if they don't exist
+        try {
+          await Source.query(`
+            CREATE TABLE IF NOT EXISTS payroll_batches (
+              id UUID PRIMARY KEY DEFAULT gen_random_uuid(), reference_number VARCHAR(64) UNIQUE NOT NULL,
+              branch_id VARCHAR NOT NULL, month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12), year INTEGER NOT NULL,
+              period_start DATE NOT NULL, period_end DATE NOT NULL, status VARCHAR(24) NOT NULL DEFAULT 'DRAFT',
+              total_employees INTEGER NOT NULL DEFAULT 0, total_proposed_salary NUMERIC(12,2) NOT NULL DEFAULT 0,
+              total_approved_salary NUMERIC(12,2) NOT NULL DEFAULT 0, total_paid_salary NUMERIC(12,2) NOT NULL DEFAULT 0,
+              submitted_by UUID NULL, submitted_at TIMESTAMPTZ NULL, approved_by UUID NULL, approved_at TIMESTAMPTZ NULL,
+              rejected_by UUID NULL, rejected_at TIMESTAMPTZ NULL, rejection_reason TEXT NULL,
+              audit_history JSONB NOT NULL DEFAULT '[]', "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(), "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              CONSTRAINT uq_payroll_batches_branch_month_year UNIQUE(branch_id, month, year)
+            );
+            ALTER TABLE payrolls
+              ADD COLUMN IF NOT EXISTS batch_id UUID NULL, ADD COLUMN IF NOT EXISTS period_start DATE NULL,
+              ADD COLUMN IF NOT EXISTS period_end DATE NULL, ADD COLUMN IF NOT EXISTS present_days INTEGER NOT NULL DEFAULT 0,
+              ADD COLUMN IF NOT EXISTS late_marks INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS system_leave_days INTEGER NOT NULL DEFAULT 0,
+              ADD COLUMN IF NOT EXISTS system_late_marks INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS base_salary_snapshot NUMERIC(12,2) NULL,
+              ADD COLUMN IF NOT EXISTS proposed_salary NUMERIC(12,2) NULL, ADD COLUMN IF NOT EXISTS approved_salary NUMERIC(12,2) NULL,
+              ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ NULL,
+              ADD COLUMN IF NOT EXISTS approved_by UUID NULL, ADD COLUMN IF NOT EXISTS payment_method VARCHAR NULL,
+              ADD COLUMN IF NOT EXISTS payment_reference VARCHAR NULL, ADD COLUMN IF NOT EXISTS paid_by UUID NULL;
+            CREATE INDEX IF NOT EXISTS idx_payrolls_batch_id ON payrolls(batch_id);
+            CREATE INDEX IF NOT EXISTS idx_payroll_batches_status ON payroll_batches(status);
+          `);
+          logger.info('Guaranteed payroll batch and snapshot schema exists.');
+        } catch (err) {
+          logger.error('Failed to migrate payroll batch schema:', err);
+          throw err;
+        }
+
         try {
           await Source.query(`
             DO $$

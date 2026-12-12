@@ -47,6 +47,14 @@ export class LeadRepository {
     return await LeadModel.findOne({ customerId, isDeleted: false });
   }
 
+  async findActiveByEmail(email: string): Promise<ILead | null> {
+    return LeadModel.findOne({ email, isDeleted: false }).sort({ createdAt: -1 });
+  }
+
+  async findActiveByPhone(phone: string): Promise<ILead | null> {
+    return LeadModel.findOne({ phone, isDeleted: false }).sort({ createdAt: -1 });
+  }
+
   /**
    * Updates a lead's status and optionally links a customer ID.
    */

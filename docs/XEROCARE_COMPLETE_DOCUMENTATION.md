@@ -1181,6 +1181,9 @@ columns), `usage_record_items`, `payment_transactions` (`receipt_url`, `currency
 `R2_BUCKET_NAME`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `FROM_EMAIL`,
 `WHATSAPP_API_URL`, `WHATSAPP_API_TOKEN`, `PUBLIC_APP_URL`.
 
+For CRM outbound communication history, also set `CRM_SERVICE_URL` and the shared
+`CRM_INTERNAL_WEBHOOK_SECRET` (the same value configured in CRM Service).
+
 ### Vendor & Inventory Service (3003)
 
 `VENDOR_PORT` / `PORT`, `VENDOR_DATABASE_URL`, `ACCESS_SECRET`, `RABBITMQ_URL`,
@@ -1198,7 +1201,15 @@ columns), `usage_record_items`, `payment_transactions` (`receipt_url`, `currency
 ### CRM Service (3005)
 
 `CRM_PORT` / `PORT`, `CRM_DATABASE_URL`, `MONGO_URI` / `MONGODB_URL`, `ACCESS_SECRET`,
-`RABBITMQ_URL`.
+`RABBITMQ_URL`,
+`WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `INBOUND_EMAIL_WEBHOOK_SECRET`,
+`CRM_INTERNAL_WEBHOOK_SECRET`.
+
+Inbound endpoints are `GET/POST /webhooks/whatsapp` and `POST /webhooks/email` behind
+the API gateway's `/c` prefix. WhatsApp uses Meta's verification token and
+`X-Hub-Signature-256`; the provider-neutral email envelope uses an HMAC SHA-256 in
+`X-Webhook-Signature`. Configure the email provider to send attachment metadata/URLs,
+not attachment bytes.
 
 ---
 

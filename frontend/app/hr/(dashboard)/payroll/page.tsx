@@ -8,16 +8,23 @@ import { toast } from 'sonner';
 import { YearSelector } from '@/components/ui/YearSelector';
 
 import { getActiveCurrency } from '@/lib/currency';
+import MonthlyPayrollBatch from '@/components/HrComponents/MonthlyPayrollBatch';
 export default function PayrollPage() {
   const [data, setData] = useState<PayrollRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [selectedYear, setSelectedYear] = useState<number | 'all'>(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
 
   const fetchPayroll = async () => {
     try {
       setLoading(true);
-      const response = await api.get('/e/payroll/summary');
+      const response = await api.get('/e/payroll/summary', {
+        params: {
+          month: selectedMonth,
+          year: selectedYear === 'all' ? new Date().getFullYear() : selectedYear,
+        },
+      });
       const mappedData: PayrollRecord[] = response.data.map(
         (item: {
           id: string;
@@ -56,7 +63,7 @@ export default function PayrollPage() {
 
   useEffect(() => {
     fetchPayroll();
-  }, [selectedYear]);
+  }, [selectedYear, selectedMonth]);
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -74,10 +81,19 @@ export default function PayrollPage() {
       </div>
 
       {/* Stats Cards */}
+      <MonthlyPayrollBatch />
       <HRPayrollStats data={data} loading={loading} />
 
       {/* Payroll Table */}
-      <HRPayrollTable data={data} loading={loading} onUpdate={fetchPayroll} />
+      <HRPayrollTable
+        data={data}
+        loading={loading}
+        onUpdate={fetchPayroll}
+        selectedMonth={selectedMonth}
+        onMonthChange={setSelectedMonth}
+        selectedYear={selectedYear}
+        onYearChange={setSelectedYear}
+      />
     </div>
   );
 }

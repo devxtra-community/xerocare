@@ -65,6 +65,10 @@ export class ExpenseEntry {
   @Column({ type: 'text', nullable: true })
   notes?: string;
 
+  /** Stable upstream idempotency key (e.g. PAYROLL_BATCH:<uuid>). */
+  @Column({ type: 'varchar', nullable: true, unique: true })
+  sourceReference?: string;
+
   @Column()
   createdBy!: string;
 

@@ -22,6 +22,7 @@ import {
   type ExpenseEntry,
 } from '@/lib/finance/accountsApi';
 import AddExpenseModal from '@/components/Finance/AddExpenseModal';
+import PayrollBatchesTab from '@/components/Finance/PayrollBatchesTab';
 import { expenseCategoryLabel, expenseCategoryOptions } from '@/lib/finance/expenseCategories';
 import { formatCurrency } from '@/lib/format';
 import StatCard from '@/components/StatCard';
@@ -47,6 +48,7 @@ import {
 } from '@/components/ui/table';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import api from '@/lib/api';
 
 // ─── Quick Reject Modal ───────────────────────────────────────────────────────
 
@@ -161,6 +163,18 @@ export default function ExpensesTab({ branchIds }: { branchIds?: string } = {}) 
     queryFn: () => getMyExpenseRequests(branchIds ? { branchId: branchIds } : undefined),
     staleTime: 30_000,
   });
+  const { data: payrollBatches = [] } = useQuery<
+    {
+      status: string;
+      total_proposed_salary: number;
+      total_approved_salary: number;
+      total_paid_salary: number;
+    }[]
+  >({
+    queryKey: ['payroll-batches-payable'],
+    queryFn: async () => (await api.get('/e/payroll/batches')).data.data,
+    staleTime: 30_000,
+  });
 
   const { data: accountsRaw = [] } = useQuery({
     queryKey: ['cash-bank-accounts'],
@@ -172,11 +186,19 @@ export default function ExpensesTab({ branchIds }: { branchIds?: string } = {}) 
   // requests. They are a separate store with no approval step, so they need their own
   // list — without one, an expense recorded here would post to the P&L and the cashbook
   // and then be invisible on the very page that created it.
-  const { data: ownExpenses = [], isLoading: loadingOwn } = useQuery<ExpenseEntry[]>({
+  const { data: ownExpensesRaw = [], isLoading: loadingOwn } = useQuery<ExpenseEntry[]>({
     queryKey: ['accounts-expense-entries', branchIds ?? ''],
     queryFn: () => fetchExpenseEntries(),
     staleTime: 30_000,
   });
+  // Payroll is shown in its own approval/payment queue below. It also creates an
+  // accounting expense after approval, but rendering that row here too would duplicate
+  // the same payroll request in the Expenses page.
+  const ownExpenses = useMemo(
+    () =>
+      ownExpensesRaw.filter((expense) => !expense.sourceReference?.startsWith('PAYROLL_BATCH:')),
+    [ownExpensesRaw],
+  );
 
   const { data: coaRows = [] } = useQuery({
     queryKey: ['coa-structure'],
@@ -204,22 +226,38 @@ export default function ExpensesTab({ branchIds }: { branchIds?: string } = {}) 
     const approved = expenseRequests.filter((r) => r.status === 'APPROVED');
     const paid = expenseRequests.filter((r) => r.status === 'PAID');
     const rejected = expenseRequests.filter((r) => r.status === 'REJECTED');
+    const payrollTotal = (status: string) =>
+      payrollBatches
+        .filter((batch) => batch.status === status)
+        .reduce(
+          (sum, batch) =>
+            sum + Number(batch.total_approved_salary || batch.total_proposed_salary || 0),
+          0,
+        );
+    const payrollCount = (status: string) =>
+      payrollBatches.filter((batch) => batch.status === status).length;
     return {
       submitted: {
-        count: submitted.length,
-        total: submitted.reduce((s, r) => s + Number(r.amount), 0),
+        count: submitted.length + payrollCount('SUBMITTED'),
+        total: submitted.reduce((s, r) => s + Number(r.amount), 0) + payrollTotal('SUBMITTED'),
       },
       approved: {
-        count: approved.length,
-        total: approved.reduce((s, r) => s + Number(r.amount), 0),
+        count: approved.length + payrollCount('APPROVED') + payrollCount('PARTIALLY_PAID'),
+        total:
+          approved.reduce((s, r) => s + Number(r.amount), 0) +
+          payrollTotal('APPROVED') +
+          payrollTotal('PARTIALLY_PAID'),
       },
-      paid: { count: paid.length, total: paid.reduce((s, r) => s + Number(r.amount), 0) },
+      paid: {
+        count: paid.length + payrollCount('PAID'),
+        total: paid.reduce((s, r) => s + Number(r.amount), 0) + payrollTotal('PAID'),
+      },
       rejected: {
-        count: rejected.length,
-        total: rejected.reduce((s, r) => s + Number(r.amount), 0),
+        count: rejected.length + payrollCount('REJECTED'),
+        total: rejected.reduce((s, r) => s + Number(r.amount), 0) + payrollTotal('REJECTED'),
       },
     };
-  }, [expenseRequests]);
+  }, [expenseRequests, payrollBatches]);
 
   // Filtered rows
   const filtered = useMemo(() => {
@@ -272,7 +310,7 @@ export default function ExpensesTab({ branchIds }: { branchIds?: string } = {}) 
         {(
           [
             { label: 'Awaiting Approval', ...stats.submitted },
-            { label: 'Approved / Pending Payment', ...stats.approved },
+            { label: 'Approved', ...stats.approved },
             { label: 'Paid', ...stats.paid },
             { label: 'Rejected', ...stats.rejected },
           ] as { label: string; count: number; total: number }[]
@@ -480,6 +518,19 @@ export default function ExpensesTab({ branchIds }: { branchIds?: string } = {}) 
       </div>
 
       {/* Table */}
+      {/* HR payroll submissions belong to the expense approval queue. PayrollBatchesTab
+          owns the Finance approval and payment controls, while Accounts Payable derives
+          the matching outstanding and paid amounts from the same batches. */}
+      <div className="space-y-2">
+        <div>
+          <h3 className="text-sm font-bold text-foreground">Payroll Expense Requests</h3>
+          <p className="text-xs text-muted-foreground">
+            Submitted by HR and awaiting Finance approval or payment.
+          </p>
+        </div>
+        <PayrollBatchesTab />
+      </div>
+
       <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
         <div className="px-4 py-3 border-b border-border flex items-center justify-between">
           <h3 className="text-sm font-bold text-foreground">Employee Expense Requests</h3>

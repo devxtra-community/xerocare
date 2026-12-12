@@ -157,6 +157,12 @@ const menuItems = [
     modules: ['service_desk'],
   },
   {
+    title: 'Salary History',
+    icon: Receipt,
+    href: '/employee/salary-history',
+    modules: ['*'],
+  },
+  {
     title: 'Notifications',
     icon: Bell,
     href: '/employee/notifications',

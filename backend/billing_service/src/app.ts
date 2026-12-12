@@ -38,6 +38,7 @@ import expenseRequestRouter from './routes/expenseRequestRoutes';
 import targetRouter from './routes/targetRoutes';
 import saleWorkflowRouter from './routes/saleWorkflowRoutes';
 import cardProcessingFeeRouter from './routes/cardProcessingFeeRoutes';
+import internalPayrollRouter from './routes/internalPayrollRoutes';
 
 /**
  * Routing: Directing users to the right department.
@@ -53,6 +54,7 @@ app.use('/opening-balance', openingBalanceRouter);
 app.use('/credit-notes', creditNoteRouter);
 // expense request routes mount BEFORE /accounts to avoid parseBranchFilter blocking non-finance roles
 app.use('/expenses/requests', expenseRequestRouter);
+app.use('/internal', internalPayrollRouter);
 app.use('/accounts/admin', adminAccountsRouter);
 app.use('/accounts', accountsRouter);
 app.use('/targets', targetRouter);

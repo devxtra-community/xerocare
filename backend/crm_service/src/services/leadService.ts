@@ -30,6 +30,13 @@ export class LeadService {
     return await this.leadRepository.createLead(leadData);
   }
 
+  /** Webhook-created leads have no employee owner yet. They deliberately use the
+   * same repository/model and default NEW status as normal CRM lead creation. */
+  async createInboundLead(data: Partial<ILead>): Promise<ILead> {
+    if (!data.name) throw new AppError('Name is required', 400);
+    return this.leadRepository.createLead({ ...data, status: LeadStatus.NEW });
+  }
+
   /**
    * Retrieves all leads based on permissions and filters.
    */
@@ -156,6 +163,10 @@ export class LeadService {
 
     try {
       await this.leadRepository.updateLeadStatus(leadId, LeadStatus.CONVERTED, customer.id);
+      // Communication rows retain their leadId and gain the customerId, avoiding a
+      // copy while making the same timeline visible on the new customer profile.
+      const { CommunicationService } = await import('./communicationService');
+      await new CommunicationService().preserveLeadHistory(leadId, customer.id);
     } catch (err) {
       // MongoDB update failed after Postgres insert — roll back the customer row
       // so the lead can be re-converted on the next attempt.

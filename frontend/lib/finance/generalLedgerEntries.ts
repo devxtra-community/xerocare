@@ -13,7 +13,7 @@
  * against the cashbook-derived `payments` rows — see the inline notes below.
  */
 import type { InvoiceSummary, PaymentRecord, PurchaseOrder, PayrollRecord } from './accounts';
-import type { Cheque, ExpenseEntry } from './accountsApi';
+import type { CashbookEntry, Cheque, ExpenseEntry } from './accountsApi';
 import { RENT_PLAN_TYPES, RENT_PLAN_TYPE_LABELS } from './accountsApi';
 import type { ExpenseRequest } from '../employeeExpenses';
 
@@ -51,6 +51,7 @@ export const SOURCE_COLORS: Record<string, string> = {
   Payment: 'bg-emerald-100 text-emerald-700',
   'Purchase Order': 'bg-orange-100 text-orange-700',
   Payroll: 'bg-purple-100 text-purple-700',
+  'Payroll Payment': 'bg-purple-100 text-purple-700',
   'Vendor Payment': 'bg-amber-100 text-amber-700',
   Cheque: 'bg-cyan-100 text-cyan-700',
   Expense: 'bg-rose-100 text-rose-700',
@@ -136,6 +137,8 @@ export interface GLSources {
   cheques: Cheque[];
   /** Full expense-entry list (any status) — filtered internally to paid, non-cheque rows. */
   expenseEntries: ExpenseEntry[];
+  /** Cashbook is the accounting source of truth for completed payroll payments. */
+  cashbookEntries: CashbookEntry[];
   currency: string;
 }
 
@@ -156,10 +159,10 @@ export function buildGlEntries(src: GLSources): GLEntry[] {
     invoices,
     payments,
     purchases,
-    payroll,
     vendorPaymentRequests,
     cheques,
     expenseEntries,
+    cashbookEntries,
     currency,
   } = src;
 
@@ -375,34 +378,44 @@ export function buildGlEntries(src: GLSources): GLEntry[] {
     }
   });
 
-  // ── Payroll ──────────────────────────────────────────────────────────────────
-  payroll.forEach((p) => {
-    const dateStr = `${p.year}-${String(p.month).padStart(2, '0')}-28`;
-    const pSalary = Number(p.netSalary || 0);
+  // ── Payroll payments ─────────────────────────────────────────────────────────
+  // Payroll is paid employee-by-employee. The cashbook is the authoritative record
+  // because it stores the actual payment date, method, and funding account; the
+  // monthly payroll summary only knows the payroll period and used to make a payment
+  // made today appear on an arbitrary day later in the month.
+  cashbookEntries
+    .filter(
+      (entry) =>
+        entry.sourceType === 'SALARY_PAYMENT' && entry.entryType === 'PAYMENT' && !entry.isReversed,
+    )
+    .forEach((entry) => {
+      const paidByCash = isCash(entry.paymentMode);
+      const paidAmount = Number(entry.amount || 0);
+      const description = entry.description || 'Salary payment';
 
-    rows.push({
-      date: dateStr,
-      account: '5006 Employee Salary Expense',
-      accountCode: '5006',
-      description: `Payroll ${p.year}-${String(p.month).padStart(2, '0')}`,
-      source: 'Payroll',
-      sourceId: p.id,
-      debit: pSalary,
-      credit: 0,
-      currency,
+      rows.push({
+        date: String(entry.date).slice(0, 10),
+        account: '5006 Employee Salary Expense',
+        accountCode: '5006',
+        description,
+        source: 'Payroll Payment',
+        sourceId: entry.id,
+        debit: paidAmount,
+        credit: 0,
+        currency: entry.account?.currency || currency,
+      });
+      rows.push({
+        date: String(entry.date).slice(0, 10),
+        account: paidByCash ? '1001 Cash in Hand' : '1002 Cash at Bank',
+        accountCode: paidByCash ? '1001' : '1002',
+        description,
+        source: 'Payroll Payment',
+        sourceId: entry.id,
+        debit: 0,
+        credit: paidAmount,
+        currency: entry.account?.currency || currency,
+      });
     });
-    rows.push({
-      date: dateStr,
-      account: '1002 Cash at Bank',
-      accountCode: '1002',
-      description: `Payroll disbursement ${p.year}-${String(p.month).padStart(2, '0')}`,
-      source: 'Payroll',
-      sourceId: p.id,
-      debit: 0,
-      credit: pSalary,
-      currency,
-    });
-  });
 
   // ── Vendor Payment — Manager Purchase Approval Gate, cash/bank mode only.
   // Cheque-mode vendor payments settle later via a CLEARED Cheque row below (the

@@ -142,6 +142,8 @@ export interface ExpenseEntry {
   approvedBy?: string;
   receiptUrl?: string;
   notes?: string;
+  /** Set for entries owned by another workflow, e.g. PAYROLL_BATCH:<uuid>. */
+  sourceReference?: string;
   createdBy: string;
   createdAt: string;
   isPrepayment?: boolean;

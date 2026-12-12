@@ -19,10 +19,12 @@ import {
 } from '@/lib/finance/accounts';
 import {
   fetchCheques,
+  fetchCashbookEntries,
   fetchExpenseEntries,
   fetchCustomerStatement,
   fetchVendorStatement,
   type Cheque,
+  type CashbookEntry,
   type ExpenseEntry,
 } from '@/lib/finance/accountsApi';
 import { getMyExpenseRequests, type ExpenseRequest } from '@/lib/employeeExpenses';
@@ -207,6 +209,16 @@ function GeneralLedgerContent() {
     queryFn: () => fetchExpenseEntries({ status: 'PAID', branchIds: branchIds || undefined }),
     ...queryOptions,
   });
+  const {
+    data: cashbookEntries = [],
+    isLoading: cashbookLoading,
+    isError: cashbookError,
+    refetch: refetchCashbook,
+  } = useQuery<CashbookEntry[]>({
+    queryKey: ['admin-gl-cashbook', branchIds, fromDate, toDate],
+    queryFn: () => fetchCashbookEntries({ fromDate, toDate, branchIds: branchIds || undefined }),
+    staleTime: 30_000,
+  });
   // Not rendered as dropdowns anymore — kept only to detect when the typed
   // search text uniquely identifies one real customer/vendor by name, so
   // "Generate Statement" can offer that entity's statement directly.
@@ -223,8 +235,16 @@ function GeneralLedgerContent() {
   const vendorList = useMemo(() => vendorListResp?.data ?? [], [vendorListResp]);
 
   const isLoading =
-    invLoading || payLoading || poLoading || prLoading || vprLoading || chqLoading || expLoading;
-  const isError = invError || payError || poError || prError || vprError || chqError || expError;
+    invLoading ||
+    payLoading ||
+    poLoading ||
+    prLoading ||
+    vprLoading ||
+    chqLoading ||
+    expLoading ||
+    cashbookLoading;
+  const isError =
+    invError || payError || poError || prError || vprError || chqError || expError || cashbookError;
   const refetchAll = () => {
     refetchInv();
     refetchPay();
@@ -233,6 +253,7 @@ function GeneralLedgerContent() {
     refetchVpr();
     refetchChq();
     refetchExp();
+    refetchCashbook();
   };
 
   const entries: GLEntry[] = useMemo(
@@ -245,6 +266,7 @@ function GeneralLedgerContent() {
         vendorPaymentRequests,
         cheques,
         expenseEntries,
+        cashbookEntries,
         currency,
       }),
     [
@@ -255,6 +277,7 @@ function GeneralLedgerContent() {
       vendorPaymentRequests,
       cheques,
       expenseEntries,
+      cashbookEntries,
       currency,
     ],
   );

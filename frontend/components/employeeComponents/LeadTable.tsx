@@ -10,12 +10,14 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
-import { Edit, Trash2, User, Mail, Phone, Loader2, FileText } from 'lucide-react';
+import { Edit, Trash2, User, Mail, Phone, Loader2, FileText, MessageCircle } from 'lucide-react';
 import { Lead, deleteLead } from '@/lib/lead';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { usePagination } from '@/hooks/usePagination';
 import Pagination from '@/components/Pagination';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { CommunicationHistoryPanel } from './CommunicationHistoryPanel';
 
 interface LeadTableProps {
   leads: Lead[];
@@ -38,6 +40,7 @@ export function LeadTable({ leads, onRefresh, onEdit }: LeadTableProps) {
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletingLeadId, setDeletingLeadId] = useState<string | null>(null);
+  const [historyLead, setHistoryLead] = useState<Lead | null>(null);
 
   const handleDeleteClick = (id: string) => {
     setDeletingLeadId(id);
@@ -148,6 +151,15 @@ export function LeadTable({ leads, onRefresh, onEdit }: LeadTableProps) {
                       <Button
                         variant="ghost"
                         size="icon"
+                        aria-label={`View communication history for ${lead.name || 'lead'}`}
+                        className="h-8 w-8 text-primary hover:text-primary/80 hover:bg-primary/10"
+                        onClick={() => setHistoryLead(lead)}
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
                         className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
                         disabled={isDeleting === lead._id}
                         onClick={() => handleDeleteClick(lead._id)}
@@ -184,6 +196,14 @@ export function LeadTable({ leads, onRefresh, onEdit }: LeadTableProps) {
         confirmText="Delete Lead"
         onConfirm={executeDelete}
       />
+      <Dialog open={!!historyLead} onOpenChange={(open) => !open && setHistoryLead(null)}>
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Communication History — {historyLead?.name || 'Lead'}</DialogTitle>
+          </DialogHeader>
+          {historyLead && <CommunicationHistoryPanel target="lead" id={historyLead._id} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

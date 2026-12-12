@@ -369,7 +369,7 @@ export async function sendEmail(
   attachments?: { filename: string; content: Buffer | string; encoding?: string }[],
   text?: string,
 ) {
-  await mailer.sendMail({
+  return mailer.sendMail({
     from: process.env.MAIL_USER,
     to,
     subject,

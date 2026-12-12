@@ -47,6 +47,7 @@ import {
   type PurchaseOrder,
 } from '@/lib/finance/accounts';
 import { getUserFromToken } from '@/lib/auth';
+import api from '@/lib/api';
 import { formatCurrency } from '@/lib/format';
 import { useBranchCurrency } from '@/lib/hooks/useBranchCurrency';
 import { useTablePagination } from '@/lib/hooks/useTablePagination';
@@ -813,6 +814,27 @@ export default function AccountsPayablePage() {
     queryFn: () => getMyExpenseRequests(),
     staleTime: 30_000,
   });
+  const { data: payrollBatches = [] } = useQuery<
+    {
+      id: string;
+      reference_number: string;
+      month: number;
+      year: number;
+      status: string;
+      period_end: string;
+      total_proposed_salary?: number;
+      totalProposedSalary?: number;
+      total_approved_salary?: number;
+      totalApprovedSalary?: number;
+      total_paid_salary?: number;
+      totalPaidSalary?: number;
+      branch_id: string;
+    }[]
+  >({
+    queryKey: ['payroll-batches-payable'],
+    queryFn: async () => (await api.get('/e/payroll/batches')).data.data,
+    staleTime: 30_000,
+  });
   const pendingEmployeeExpenses = useMemo(
     () =>
       employeeRequests.filter(
@@ -929,33 +951,35 @@ export default function AccountsPayablePage() {
       requestStatus: t.requestStatus,
       settlementRef: t.settlementRef,
     }));
-    const fromExpenses = expenseEntries.map((e) => {
-      const gross = Number(e.netAmount || e.amount);
-      const paid = e.status === 'PAID';
-      return {
-        id: e.id,
-        referenceNo: e.expenseNo,
-        type: 'EXPENSE_PAYABLE',
-        payableTo: expensePayeeLabel(e.description, e.category),
-        amount: gross,
-        currency: e.currency,
-        issueDate: String(e.date),
-        dueDate: String(e.date),
-        // A settled expense keeps its row and reads as fully paid, rather than dropping
-        // off the table.
-        amountPaid: paid ? gross : 0,
-        outstanding: paid ? 0 : gross,
-        status: paid ? 'PAID' : 'APPROVED',
-        branchId: e.branchId,
-        aging: e.date ? agingBucket(String(e.date)) : 'Current',
-        isPurchase: false,
-        isExpense: true,
-        isVat: false,
-        isPendingApproval: false,
-        source: 'Accrued Expense' as const,
-        _raw: e,
-      };
-    });
+    const fromExpenses = expenseEntries
+      .filter((e) => !e.sourceReference?.startsWith('PAYROLL_BATCH:'))
+      .map((e) => {
+        const gross = Number(e.netAmount || e.amount);
+        const paid = e.status === 'PAID';
+        return {
+          id: e.id,
+          referenceNo: e.expenseNo,
+          type: 'EXPENSE_PAYABLE',
+          payableTo: expensePayeeLabel(e.description, e.category),
+          amount: gross,
+          currency: e.currency,
+          issueDate: String(e.date),
+          dueDate: String(e.date),
+          // A settled expense keeps its row and reads as fully paid, rather than dropping
+          // off the table.
+          amountPaid: paid ? gross : 0,
+          outstanding: paid ? 0 : gross,
+          status: paid ? 'PAID' : 'APPROVED',
+          branchId: e.branchId,
+          aging: e.date ? agingBucket(String(e.date)) : 'Current',
+          isPurchase: false,
+          isExpense: true,
+          isVat: false,
+          isPendingApproval: false,
+          source: 'Accrued Expense' as const,
+          _raw: e,
+        };
+      });
     // Claims awaiting Accounts. Shown as outstanding so the money the business is being
     // asked for is visible, but flagged so it stays OUT of the liability totals — an
     // unapproved claim is not yet an accepted obligation, and the Balance Sheet only
@@ -981,6 +1005,41 @@ export default function AccountsPayablePage() {
       isPendingApproval: true,
       source: 'Employee Claim' as const,
     }));
+    // A submitted payroll is a request awaiting Finance approval. Its proposed total is
+    // still unpaid, so it must remain visible with the full outstanding amount. Once
+    // Finance approves and pays it, the paid total reduces that outstanding balance.
+    const fromPayroll = payrollBatches
+      .filter((batch) => batch.status !== 'REJECTED')
+      .map((batch) => {
+        // Support both API field conventions while the services are deployed independently.
+        const proposed = Number(batch.total_proposed_salary ?? batch.totalProposedSalary ?? 0);
+        const approved = Number(batch.total_approved_salary ?? batch.totalApprovedSalary ?? 0);
+        const amount = approved > 0 ? approved : proposed;
+        const paid = Number(batch.total_paid_salary ?? batch.totalPaidSalary ?? 0);
+        const awaitingApproval = batch.status === 'SUBMITTED';
+        return {
+          id: `payroll-${batch.id}`,
+          referenceNo: batch.reference_number,
+          type: 'SALARY_PAYABLE',
+          payableTo: 'Employees — Payroll',
+          amount,
+          currency,
+          issueDate: String(batch.period_end),
+          dueDate: String(batch.period_end),
+          amountPaid: paid,
+          outstanding: Math.max(0, amount - paid),
+          status: awaitingApproval ? 'AWAITING APPROVAL' : batch.status,
+          branchId: batch.branch_id,
+          aging: batch.period_end ? agingBucket(String(batch.period_end)) : 'Current',
+          isPurchase: false,
+          isExpense: true,
+          isVat: false,
+          // This feeds the dedicated Awaiting Approval card without treating an
+          // unapproved payroll as an accrued liability.
+          isPendingApproval: awaitingApproval,
+          source: 'Payroll' as const,
+        };
+      });
     // Additional purchase costs, labelled with what Finance needs to judge them: the cost
     // type, the vendor whose lot it belongs to, and the lot number as the reference.
     // Awaiting approval → shown but kept out of the totals (same guard as employee
@@ -1014,6 +1073,7 @@ export default function AccountsPayablePage() {
       ...fromManual,
       ...fromExpenses,
       ...fromPendingExpenses,
+      ...fromPayroll,
       ...fromPurchaseCosts,
       ...fromPurchases,
       ...fromInputVat,
@@ -1023,6 +1083,7 @@ export default function AccountsPayablePage() {
     manualPayables,
     expenseEntries,
     pendingEmployeeExpenses,
+    payrollBatches,
     purchaseCostRequests,
     inputVatPayable,
     currentUser?.branchId,
@@ -1513,6 +1574,7 @@ export default function AccountsPayablePage() {
                       <SelectItem value="Accrued Expense">Accrued Expense</SelectItem>
                       <SelectItem value="Employee Claim">Employee Claim</SelectItem>
                       <SelectItem value="Purchase Cost">Purchase Cost</SelectItem>
+                      <SelectItem value="Payroll">Payroll</SelectItem>
                       <SelectItem value="Input VAT">Input VAT</SelectItem>
                     </SelectContent>
                   </Select>
@@ -1749,6 +1811,13 @@ export default function AccountsPayablePage() {
                               >
                                 {p.isPendingApproval ? 'Review in Payments' : 'View in Payments'}
                               </button>
+                            ) : p.source === 'Payroll' ? (
+                              <button
+                                onClick={() => switchTab('expenses')}
+                                className="text-[10px] font-semibold text-primary hover:underline pl-1.5"
+                              >
+                                Review in Expenses
+                              </button>
                             ) : p.isPendingApproval ? (
                               /* No expense entry exists until Accounts approves the claim,
                                  so there is nothing to open or to pay against yet. */
@@ -1778,6 +1847,7 @@ export default function AccountsPayablePage() {
                               !p.isVat &&
                               !p.isPendingApproval &&
                               p.source !== 'Purchase Cost' &&
+                              p.source !== 'Payroll' &&
                               (p.outstanding ?? 0) > 0 && (
                                 <button
                                   onClick={() => {

@@ -21,7 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { toast } from 'sonner';
-import { getAllEmployees, Employee } from '@/lib/employee';
+import api from '@/lib/api';
 import { EMPLOYEE_JOB_LABELS, EmployeeJob } from '@/lib/employeeJob';
 import { FINANCE_JOB_LABELS, FinanceJob } from '@/lib/financeJob';
 import Pagination from '@/components/Pagination';
@@ -52,19 +52,10 @@ export default function HRAttendanceTable() {
     async (p = 1) => {
       setIsLoading(true);
       try {
-        const response = await getAllEmployees(p, limit, roleFilter);
-        if (response.success) {
-          // Augment with mock attendance data
-          const augmented: AttendanceEmployee[] = response.data.employees.map((emp: Employee) => ({
-            ...emp,
-            attendanceCount: Math.floor(Math.random() * 25) + 5, // 5-30 days
-            leaveCount: Math.floor(Math.random() * 5), // 0-5 days
-            lateCount: Math.floor(Math.random() * 8), // 0-8 days
-            todayStatus: Math.random() > 0.1 ? 'Present' : 'On Leave',
-          }));
-          setEmployees(augmented);
-          setTotal(response.data.pagination.total);
-        }
+        const response = await api.get('/e/payroll/attendance-summary');
+        const rows = response.data.data.employees as AttendanceEmployee[];
+        setEmployees(rows);
+        setTotal(rows.length);
       } catch {
         toast.error('Failed to load attendance records');
       } finally {
@@ -168,6 +159,9 @@ export default function HRAttendanceTable() {
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setStatusFilter('On Leave')}>
                   Absent / Leave
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setStatusFilter('Not marked')}>
+                  Not marked
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

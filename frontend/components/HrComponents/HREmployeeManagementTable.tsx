@@ -32,6 +32,7 @@ import {
 import EmployeeFormDialog from '@/components/AdminDahboardComponents/hrComponents/EmployeeFormDialog';
 import DeleteEmployeeDialog from '@/components/AdminDahboardComponents/hrComponents/DeleteEmployeeDialog';
 import { useRouter } from 'next/navigation';
+import Pagination from '@/components/Pagination';
 
 /**
  * HR Employee Management Component.
@@ -152,14 +153,14 @@ export default function HREmployeeManagementTable() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto flex-1">
           <div className="relative w-full sm:w-[300px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
             <Input
               placeholder="Search employees..."
-              className="pl-10 h-10 bg-card border-primary/30 focus:border-primary/30 focus:ring-4 focus:ring-primary/30 outline-none shadow-sm rounded-xl transition-all w-full"
+              className="pl-11 h-11 text-base bg-card border-primary/30 focus:border-primary/30 focus:ring-4 focus:ring-primary/30 outline-none shadow-sm rounded-xl transition-all w-full"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -169,10 +170,10 @@ export default function HREmployeeManagementTable() {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
-                  className="w-full h-10 bg-card border-primary/30 focus:ring-primary/30 rounded-xl justify-between px-3"
+                  className="w-full h-11 text-base bg-card border-primary/30 focus:ring-primary/30 rounded-xl justify-between px-3"
                 >
                   <div className="flex items-center gap-2 truncate">
-                    <Filter className="h-4 w-4" />
+                    <Filter className="h-5 w-5" />
                     <span className="truncate">Role: {roleFilter}</span>
                   </div>
                 </Button>
@@ -218,16 +219,16 @@ export default function HREmployeeManagementTable() {
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <Button
             variant="outline"
-            className="h-10 bg-card border-primary/30 focus:ring-primary/30 rounded-xl flex-1 sm:flex-none"
+            className="h-11 text-base bg-card border-primary/30 focus:ring-primary/30 rounded-xl flex-1 sm:flex-none"
           >
-            <Download className="h-4 w-4 mr-2" />
+            <Download className="h-5 w-5 mr-2" />
             Export
           </Button>
           <Button
-            className="h-10 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground flex-1 sm:flex-none"
+            className="h-11 text-base rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground flex-1 sm:flex-none"
             onClick={handleAdd}
           >
-            <Plus className="h-4 w-4 mr-2" />
+            <Plus className="h-5 w-5 mr-2" />
             Add Employee
           </Button>
           {isLoading && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
@@ -235,26 +236,26 @@ export default function HREmployeeManagementTable() {
       </div>
 
       <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
-        <div className="overflow-auto max-h-[500px] relative">
-          <Table pagination={{ pageSize: 10 }} className="w-full text-left">
+        <div className="overflow-auto max-h-[560px] relative">
+          <Table className="min-w-[900px] w-full text-left">
             <TableHeader className="bg-muted/50 sticky top-0 z-20 shadow-sm">
               <TableRow className="border-b border-border hover:bg-transparent">
-                <TableHead className="px-3 py-2 text-[10px] font-bold text-primary uppercase">
+                <TableHead className="px-4 py-3 text-xs font-bold text-primary uppercase tracking-wider">
                   Employee ID
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[10px] font-bold text-primary uppercase">
+                <TableHead className="px-4 py-3 text-xs font-bold text-primary uppercase tracking-wider">
                   Name
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[10px] font-bold text-primary uppercase">
+                <TableHead className="px-4 py-3 text-xs font-bold text-primary uppercase tracking-wider">
                   Email
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[10px] font-bold text-primary uppercase">
+                <TableHead className="px-4 py-3 text-xs font-bold text-primary uppercase tracking-wider">
                   Role
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[10px] font-bold text-primary uppercase">
+                <TableHead className="px-4 py-3 text-xs font-bold text-primary uppercase tracking-wider">
                   Status
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[10px] font-bold text-primary uppercase text-center">
+                <TableHead className="px-4 py-3 text-xs font-bold text-primary uppercase tracking-wider text-center">
                   Actions
                 </TableHead>
               </TableRow>
@@ -285,16 +286,16 @@ export default function HREmployeeManagementTable() {
                 filteredEmployees.map((emp, index) => (
                   <TableRow
                     key={emp.id}
-                    className={`transition-colors h-11 border-b border-border hover:bg-primary/5 ${
+                    className={`transition-colors h-14 border-b border-border hover:bg-primary/5 ${
                       index % 2 === 0 ? 'bg-card' : 'bg-primary/10'
                     }`}
                   >
-                    <TableCell className="px-3 py-1.5 text-[11px] font-mono text-muted-foreground whitespace-nowrap">
+                    <TableCell className="px-4 py-2.5 text-sm font-mono text-muted-foreground whitespace-nowrap">
                       {emp.display_id || '---'}
                     </TableCell>
-                    <TableCell className="px-3 py-1.5 whitespace-nowrap">
-                      <div className="flex items-center gap-2">
-                        <div className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-[10px] flex-shrink-0 overflow-hidden relative">
+                    <TableCell className="px-4 py-2.5 whitespace-nowrap">
+                      <div className="flex items-center gap-3">
+                        <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-xs flex-shrink-0 overflow-hidden relative">
                           {emp.profile_image_url ? (
                             <Image
                               src={emp.profile_image_url}
@@ -307,22 +308,22 @@ export default function HREmployeeManagementTable() {
                             (emp.first_name?.[0] || emp.email[0]).toUpperCase()
                           )}
                         </div>
-                        <span className="text-[12px] font-bold text-primary">
+                        <span className="text-sm font-bold text-primary">
                           {emp.first_name} {emp.last_name}
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell className="px-3 py-1.5 text-[11px] text-foreground whitespace-nowrap">
+                    <TableCell className="px-4 py-2.5 text-sm text-foreground whitespace-nowrap">
                       {emp.email}
                     </TableCell>
-                    <TableCell className="px-3 py-1.5 whitespace-nowrap">
-                      <span className="px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase bg-primary/10 text-primary">
+                    <TableCell className="px-4 py-2.5 whitespace-nowrap">
+                      <span className="px-2 py-1 rounded-full text-[11px] font-semibold uppercase bg-primary/10 text-primary">
                         {emp.role}
                       </span>
                     </TableCell>
-                    <TableCell className="px-3 py-1.5 whitespace-nowrap">
+                    <TableCell className="px-4 py-2.5 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-bold
                         ${
                           emp.status === 'ACTIVE'
                             ? 'bg-success/10 text-success'
@@ -330,28 +331,28 @@ export default function HREmployeeManagementTable() {
                         }`}
                       >
                         <span
-                          className={`h-1.5 w-1.5 rounded-full ${
+                          className={`h-2 w-2 rounded-full ${
                             emp.status === 'ACTIVE' ? 'bg-success' : 'bg-destructive'
                           }`}
                         />
                         {emp.status}
                       </span>
                     </TableCell>
-                    <TableCell className="px-3 py-1.5 whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1">
+                    <TableCell className="px-4 py-2.5 whitespace-nowrap">
+                      <div className="flex items-center justify-center gap-1.5">
                         <Button
                           variant="ghost"
-                          className="h-7 w-7 p-0 text-primary hover:text-primary hover:bg-primary/10"
+                          className="h-9 w-9 p-0 text-primary hover:text-primary hover:bg-primary/10"
                           onClick={() => router.push(`/hr/employees/${emp.id}`)}
                           title="View Profile"
                         >
-                          <Eye className="h-3.5 w-3.5" />
+                          <Eye className="h-4 w-4" />
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
                           title="Enable Access"
-                          className={`h-7 w-7 transition-all ${
+                          className={`h-9 w-9 transition-all ${
                             emp.status === 'ACTIVE'
                               ? 'text-muted-foreground cursor-not-allowed'
                               : 'text-muted-foreground hover:text-success hover:bg-success/10'
@@ -361,8 +362,8 @@ export default function HREmployeeManagementTable() {
                         >
                           <svg
                             xmlns="http://www.w3.org/2000/svg"
-                            width="14"
-                            height="14"
+                            width="16"
+                            height="16"
                             viewBox="0 0 24 24"
                             fill="none"
                             stroke="currentColor"
@@ -378,7 +379,7 @@ export default function HREmployeeManagementTable() {
                           variant="ghost"
                           size="icon"
                           title="Disable Access"
-                          className={`h-7 w-7 transition-all ${
+                          className={`h-9 w-9 transition-all ${
                             emp.status !== 'ACTIVE'
                               ? 'text-muted-foreground cursor-not-allowed'
                               : 'text-muted-foreground hover:text-destructive hover:bg-destructive/10'
@@ -388,8 +389,8 @@ export default function HREmployeeManagementTable() {
                         >
                           <svg
                             xmlns="http://www.w3.org/2000/svg"
-                            width="14"
-                            height="14"
+                            width="16"
+                            height="16"
                             viewBox="0 0 24 24"
                             fill="none"
                             stroke="currentColor"
@@ -406,10 +407,10 @@ export default function HREmployeeManagementTable() {
                           variant="ghost"
                           size="icon"
                           title="Edit Details"
-                          className="h-7 w-7 text-muted-foreground hover:text-primary hover:bg-primary/5"
+                          className="h-9 w-9 text-muted-foreground hover:text-primary hover:bg-primary/5"
                           onClick={() => handleEdit(emp)}
                         >
-                          <UserCog className="h-3.5 w-3.5" />
+                          <UserCog className="h-4 w-4" />
                         </Button>
                       </div>
                     </TableCell>
@@ -419,6 +420,15 @@ export default function HREmployeeManagementTable() {
             </TableBody>
           </Table>
         </div>
+        {pagination.totalPages > 1 && (
+          <Pagination
+            page={pagination.page}
+            totalPages={pagination.totalPages}
+            total={pagination.total}
+            limit={pagination.limit}
+            onPageChange={fetchEmployees}
+          />
+        )}
       </div>
 
       <EmployeeFormDialog

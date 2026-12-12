@@ -37,6 +37,7 @@ import {
 } from '@/lib/machineAllocations';
 import { isoToFlag } from '@/lib/countryOptions';
 import { getBankCodeLabel } from '@/lib/bankCodeType';
+import { CommunicationHistoryPanel } from '@/components/employeeComponents/CommunicationHistoryPanel';
 
 export default function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
@@ -427,6 +428,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
                 tickets={history?.tickets}
               />
             </div>
+            <CommunicationHistoryPanel target="customer" id={customer.id} />
           </div>
         </div>
       </div>

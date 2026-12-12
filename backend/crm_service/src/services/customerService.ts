@@ -67,6 +67,10 @@ export class CustomerService {
     return this.customerRepository.findByEmail(email);
   }
 
+  async findByPhone(phone: string): Promise<Customer | null> {
+    return this.customerRepository.findByPhone(phone);
+  }
+
   /**
    * Retrieves a single customer by ID.
    */

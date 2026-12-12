@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import EmployeeRequestsTab from '@/components/expenses/EmployeeRequestsTab';
+import PayrollBatchesTab from '@/components/Finance/PayrollBatchesTab';
 import { getUserFromToken } from '@/lib/auth';
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import {
@@ -953,7 +954,7 @@ function ExpenseDetailModal({
 export default function ExpenseManagementPage() {
   const currency = useBranchCurrency();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<'expenses' | 'requests'>(
+  const [activeTab, setActiveTab] = useState<'expenses' | 'requests' | 'payroll'>(
     searchParams?.get('tab') === 'requests' ? 'requests' : 'expenses',
   );
   const [search, setSearch] = useState('');
@@ -1277,9 +1278,16 @@ export default function ExpenseManagementPage() {
         >
           Employee Requests
         </button>
+        <button
+          onClick={() => setActiveTab('payroll')}
+          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'payroll' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+        >
+          Payroll
+        </button>
       </div>
 
       {activeTab === 'requests' && <EmployeeRequestsTab />}
+      {activeTab === 'payroll' && <PayrollBatchesTab />}
 
       {activeTab === 'expenses' && (
         <>
@@ -1624,17 +1632,21 @@ export default function ExpenseManagementPage() {
                                 >
                                   <Eye className="h-3.5 w-3.5" />
                                 </button>
-                                {!row.isPurchase && row._entry && row.status === 'PENDING' && (
-                                  <button
-                                    onClick={() => approveMut.mutate(row._entry!.id)}
-                                    title="Approve"
-                                    className="p-1.5 rounded-md hover:bg-success/10 text-success"
-                                  >
-                                    <CheckCircle className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
                                 {!row.isPurchase &&
                                   row._entry &&
+                                  !row._entry.sourceReference &&
+                                  row.status === 'PENDING' && (
+                                    <button
+                                      onClick={() => approveMut.mutate(row._entry!.id)}
+                                      title="Approve"
+                                      className="p-1.5 rounded-md hover:bg-success/10 text-success"
+                                    >
+                                      <CheckCircle className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                {!row.isPurchase &&
+                                  row._entry &&
+                                  !row._entry.sourceReference &&
                                   row.status !== 'PAID' &&
                                   row.status !== 'REJECTED' && (
                                     <button
@@ -1645,7 +1657,7 @@ export default function ExpenseManagementPage() {
                                       <Wallet className="h-3.5 w-3.5" />
                                     </button>
                                   )}
-                                {!row.isPurchase && row._entry && (
+                                {!row.isPurchase && row._entry && !row._entry.sourceReference && (
                                   <>
                                     <button
                                       onClick={() => {

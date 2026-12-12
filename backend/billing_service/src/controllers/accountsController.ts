@@ -745,6 +745,12 @@ export const updateExpenseEntry = async (req: Request, res: Response, next: Next
     const id = req.params.id as string;
     const entry = await repo.findOne({ where: { id } });
     if (!entry) throw new AppError('Expense not found', 404);
+    if (entry.sourceReference?.startsWith('PAYROLL_BATCH:')) {
+      throw new AppError(
+        'Payroll salary expenses are maintained by the payroll batch and cannot be edited here',
+        409,
+      );
+    }
     const branchFilter: string[] = req.branchFilter ?? [];
     if (branchFilter.length > 0 && !branchFilter.includes(entry.branchId)) {
       throw new AppError('You do not have permission to modify this expense', 403);
@@ -785,6 +791,12 @@ export const payExpenseEntry = async (req: Request, res: Response, next: NextFun
     const id = req.params.id as string;
     const entry = await repo.findOne({ where: { id } });
     if (!entry) throw new AppError('Expense not found', 404);
+    if (entry.sourceReference?.startsWith('PAYROLL_BATCH:')) {
+      throw new AppError(
+        'Pay payroll salaries from the Payroll tab so each employee payment is tracked',
+        409,
+      );
+    }
     if (entry.status === 'PAID') throw new AppError('Expense is already paid', 400);
     if (entry.status !== 'APPROVED')
       throw new AppError('Expense must be APPROVED before payment', 400);
@@ -912,6 +924,9 @@ export const approveExpenseEntry = async (req: Request, res: Response, next: Nex
     const id = req.params.id as string;
     const entry = await repo.findOne({ where: { id } });
     if (!entry) throw new AppError('Expense not found', 404);
+    if (entry.sourceReference?.startsWith('PAYROLL_BATCH:')) {
+      throw new AppError('Payroll salary expenses are approved through the payroll batch', 409);
+    }
     if (entry.status === 'PAID') throw new AppError('Cannot approve a paid expense', 400);
     if (entry.status === 'APPROVED') throw new AppError('Expense is already approved', 400);
     entry.status = 'APPROVED';
@@ -929,6 +944,12 @@ export const deleteExpenseEntry = async (req: Request, res: Response, next: Next
     const id = req.params.id as string;
     const entry = await repo.findOne({ where: { id } });
     if (!entry) throw new AppError('Expense not found', 404);
+    if (entry.sourceReference?.startsWith('PAYROLL_BATCH:')) {
+      throw new AppError(
+        'Payroll salary expenses are maintained by the payroll batch and cannot be deleted here',
+        409,
+      );
+    }
     const branchFilter: string[] = req.branchFilter ?? [];
     if (branchFilter.length > 0 && !branchFilter.includes(entry.branchId)) {
       throw new AppError('You do not have permission to delete this expense', 403);

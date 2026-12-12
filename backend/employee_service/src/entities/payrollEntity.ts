@@ -42,6 +42,32 @@ export class Payroll {
   leave_days!: number;
 
   @Index()
+  @Column({ type: 'uuid', nullable: true })
+  batch_id!: string | null;
+
+  @Column({ type: 'date', nullable: true }) period_start!: Date | null;
+  @Column({ type: 'date', nullable: true }) period_end!: Date | null;
+  @Column({ type: 'integer', default: 0 }) present_days!: number;
+  @Column({ type: 'integer', default: 0 }) late_marks!: number;
+  @Column({ type: 'integer', default: 0 }) system_leave_days!: number;
+  @Column({ type: 'integer', default: 0 }) system_late_marks!: number;
+  @Column({ type: 'numeric', precision: 12, scale: 2, nullable: true }) base_salary_snapshot!:
+    | number
+    | null;
+  @Column({ type: 'numeric', precision: 12, scale: 2, nullable: true }) proposed_salary!:
+    | number
+    | null;
+  @Column({ type: 'numeric', precision: 12, scale: 2, nullable: true }) approved_salary!:
+    | number
+    | null;
+  @Column({ type: 'numeric', precision: 12, scale: 2, default: 0 }) paid_amount!: number;
+  @Column({ type: 'timestamptz', nullable: true }) approved_at!: Date | null;
+  @Column({ type: 'uuid', nullable: true }) approved_by!: string | null;
+  @Column({ type: 'varchar', nullable: true }) payment_method!: string | null;
+  @Column({ type: 'varchar', nullable: true }) payment_reference!: string | null;
+  @Column({ type: 'uuid', nullable: true }) paid_by!: string | null;
+
+  @Index()
   @Column({
     type: 'enum',
     enum: PayrollStatus,

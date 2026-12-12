@@ -1363,14 +1363,15 @@ export class InvoiceAggregationService {
     }
   }
 
-  async getGlobalSales(token: string, period: string) {
+  async getGlobalSales(
+    token: string,
+    params: { period: string; year?: string; branchId?: string; branchIds?: string },
+  ) {
     try {
-      const response = await axios.get(
-        `${BILLING_SERVICE_URL}/invoices/sales/global-overview?period=${period}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
+      const response = await axios.get(`${BILLING_SERVICE_URL}/invoices/sales/global-overview`, {
+        headers: { Authorization: `Bearer ${token}` },
+        params,
+      });
       return response.data.data;
     } catch (error: unknown) {
       if (axios.isAxiosError(error)) {
@@ -1383,10 +1384,14 @@ export class InvoiceAggregationService {
     }
   }
 
-  async getGlobalSalesTotals(token: string) {
+  async getGlobalSalesTotals(
+    token: string,
+    params: { year?: string; branchId?: string; branchIds?: string },
+  ) {
     try {
       const response = await axios.get(`${BILLING_SERVICE_URL}/invoices/sales/global-totals`, {
         headers: { Authorization: `Bearer ${token}` },
+        params,
       });
       return response.data.data;
     } catch (error: unknown) {

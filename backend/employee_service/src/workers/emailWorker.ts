@@ -42,6 +42,48 @@ type NotificationJob = Record<string, unknown> & {
 
 const MAX_EMAIL_RETRIES = 5;
 
+/** Best-effort audit callback after a provider has accepted a notification.
+ * Delivery must not be retried or marked failed merely because CRM history is
+ * temporarily unavailable; the worker's primary responsibility is delivery. */
+async function recordCrmOutbound(
+  channel: 'EMAIL' | 'WHATSAPP',
+  recipientAddress: string,
+  content: string,
+  subject?: string,
+  providerMessageId?: string,
+): Promise<void> {
+  const baseUrl = process.env.CRM_SERVICE_URL?.replace(/\/$/, '');
+  const secret = process.env.CRM_INTERNAL_WEBHOOK_SECRET;
+  if (!baseUrl || !secret) return;
+  try {
+    const response = await fetch(`${baseUrl}/communications/internal/outbound`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-crm-internal-secret': secret },
+      body: JSON.stringify({
+        channel,
+        recipientAddress,
+        content,
+        subject,
+        providerMessageId,
+        senderName: 'XeroCare',
+        deliveryStatus: 'SENT',
+      }),
+    });
+    // Unknown recipients are normal for non-CRM notifications. Do not log body/content.
+    if (!response.ok && response.status !== 404) {
+      logger.warn('Unable to record outbound CRM communication', {
+        channel,
+        status: response.status,
+      });
+    }
+  } catch (error) {
+    logger.warn('Unable to reach CRM for outbound communication history', {
+      channel,
+      error: error instanceof Error ? error.message : 'unknown error',
+    });
+  }
+}
+
 export const startWorker = async () => {
   const channel = await getRabbitChannel();
 
@@ -261,12 +303,19 @@ export const startWorker = async () => {
         ]
           .filter(Boolean)
           .join('\n\n');
-        await sendEmail(
+        const emailResult = await sendEmail(
           recipient,
           subject || 'Notification from XeroCare',
           emailHtml,
           attachments,
           emailText,
+        );
+        await recordCrmOutbound(
+          'EMAIL',
+          recipient,
+          body,
+          subject || 'Notification from XeroCare',
+          emailResult.messageId,
         );
         logger.info(`[Notification Worker] Email sent to ${recipient}`);
       } else if (routingKey === 'notification.whatsapp.request') {
@@ -278,7 +327,14 @@ export const startWorker = async () => {
           );
         }
         const { sendWhatsappMessage } = await import('../utils/whatsapp');
-        await sendWhatsappMessage(recipient, body);
+        const whatsappResult = await sendWhatsappMessage(recipient, body);
+        await recordCrmOutbound(
+          'WHATSAPP',
+          recipient,
+          body,
+          undefined,
+          whatsappResult.providerMessageId,
+        );
         logger.info(`[Notification Worker] WhatsApp sent to ${recipient}`);
       } else if (routingKey === 'notification.in_app.request') {
         const { recipients, notifyAdmins, title, message, type, data } = job;

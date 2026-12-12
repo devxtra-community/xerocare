@@ -80,6 +80,10 @@ export class CustomerRepository {
     return this.repo.findOne({ where: { email } });
   }
 
+  async findByPhone(phone: string): Promise<Customer | null> {
+    return this.repo.findOne({ where: { phone } });
+  }
+
   /**
    * Updates a customer.
    */

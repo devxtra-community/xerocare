@@ -26,10 +26,10 @@ export default function HREmployeesPage() {
       </div>
 
       {/* Management Table */}
-      <div className="bg-card rounded-2xl p-6 shadow-sm border border-primary/30">
+      <div className="bg-card rounded-2xl p-4 sm:p-6 lg:p-7 shadow-sm border border-primary/30">
         <div className="mb-6">
-          <h3 className="text-lg font-semibold text-primary">Employee Directory</h3>
-          <p className="text-xs text-muted-foreground font-bold uppercase tracking-wider">
+          <h3 className="text-xl font-semibold text-primary">Employee Directory</h3>
+          <p className="text-sm text-muted-foreground font-bold uppercase tracking-wider">
             Full control over employee access and records
           </p>
         </div>

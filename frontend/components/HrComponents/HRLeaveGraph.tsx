@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import api from '@/lib/api';
 import {
   LineChart,
   Line,
@@ -21,26 +22,25 @@ export default function HRLeaveGraph() {
   const [data, setData] = useState<LeaveData[]>([]);
 
   useEffect(() => {
-    // Generate mock data for the current month
-    const generateMockData = () => {
-      const mockData: LeaveData[] = [];
-      const today = new Date();
-      const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-
-      for (let i = 1; i <= daysInMonth; i++) {
-        // Mock leaves: random between 2-10 employees
-        const leaves = Math.floor(Math.random() * 9) + 2;
-
-        mockData.push({
-          day: i.toString(),
-          leaves,
-        });
-      }
-
-      return mockData;
-    };
-
-    setData(generateMockData());
+    api
+      .get('/e/payroll/attendance-summary')
+      .then((response) => {
+        setData(
+          response.data.data.employees.map(
+            (employee: {
+              first_name?: string;
+              last_name?: string;
+              email: string;
+              leaveCount: number;
+            }) => ({
+              day:
+                `${employee.first_name || ''} ${employee.last_name || ''}`.trim() || employee.email,
+              leaves: employee.leaveCount,
+            }),
+          ),
+        );
+      })
+      .catch(() => setData([]));
   }, []);
 
   return (
@@ -69,8 +69,8 @@ export default function HRLeaveGraph() {
             <Tooltip
               content={
                 <ChartTooltipContent
-                  labelFormatter={(label) => `Day ${label}`}
-                  valueFormatter={(val) => `${val} employees`}
+                  labelFormatter={(label) => String(label)}
+                  valueFormatter={(val) => `${val} leave days`}
                 />
               }
             />

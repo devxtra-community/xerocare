@@ -8,6 +8,8 @@ import { httpLogger } from './middleware/httpLogger';
 import healthRouter from './routes/health';
 import customerRouter from './routes/customerRoutes';
 import leadRouter from './routes/leadRoutes';
+import communicationRouter from './routes/communicationRoutes';
+import webhookRouter from './routes/webhookRoutes';
 import { connectWithRetry } from './config/datasource';
 import { connectMongo } from './config/mongo';
 
@@ -23,7 +25,9 @@ const app = express();
  * - express.json(): Helps the server understand the data people send to it.
  * - httpLogger: Keeps a record of every visit to the service for safety and debugging.
  */
-app.use(express.json());
+// Webhook HMAC checks must receive the unmodified bytes. All other routes use JSON.
+app.use('/webhooks', express.raw({ type: 'application/json', limit: '2mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(httpLogger);
 
 /**
@@ -35,6 +39,8 @@ app.use(httpLogger);
 app.use('/', healthRouter);
 app.use('/customers', customerRouter);
 app.use('/leads', leadRouter);
+app.use('/communications', communicationRouter);
+app.use('/webhooks', webhookRouter);
 
 /**
  * Safety Net: Handling mistakes.

@@ -4,13 +4,6 @@ import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { PayrollRecord } from './HRPayrollTable';
 
 interface UpdatePayrollDialogProps {
@@ -34,8 +27,6 @@ export default function UpdatePayrollDialog({
   const [formData, setFormData] = useState<Partial<PayrollRecord>>({
     salaryPerMonth: '',
     leaveDays: 0,
-    status: 'PENDING',
-    paidDate: '',
   });
 
   useEffect(() => {
@@ -43,8 +34,6 @@ export default function UpdatePayrollDialog({
       setFormData({
         salaryPerMonth: record.salaryPerMonth,
         leaveDays: record.leaveDays,
-        status: record.status,
-        paidDate: record.paidDate,
         payrollId: record.payrollId,
       });
     }
@@ -53,10 +42,6 @@ export default function UpdatePayrollDialog({
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleStatusChange = (value: 'PAID' | 'PENDING') => {
-    setFormData((prev) => ({ ...prev, status: value }));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -130,38 +115,6 @@ export default function UpdatePayrollDialog({
               className="h-10 rounded-lg bg-muted/50 border-none shadow-sm"
               required
             />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-                Status
-              </label>
-              <Select
-                value={formData.status}
-                onValueChange={(value: 'PAID' | 'PENDING') => handleStatusChange(value)}
-              >
-                <SelectTrigger className="h-10 rounded-lg bg-muted/50 border-none shadow-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="PAID">Paid</SelectItem>
-                  <SelectItem value="PENDING">Pending</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-                Paid Date
-              </label>
-              <Input
-                name="paidDate"
-                type="date"
-                value={formData.paidDate}
-                onChange={handleChange}
-                className="h-10 rounded-lg bg-muted/50 border-none shadow-sm"
-              />
-            </div>
           </div>
 
           <div className="flex justify-end gap-3 pt-4">

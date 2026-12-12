@@ -44,10 +44,18 @@ export default function HRPayrollTable({
   data,
   loading,
   onUpdate,
+  selectedMonth,
+  onMonthChange,
+  selectedYear,
+  onYearChange,
 }: {
   data: PayrollRecord[];
   loading: boolean;
   onUpdate: () => void;
+  selectedMonth: number;
+  onMonthChange: (month: number) => void;
+  selectedYear: number | 'all';
+  onYearChange: (year: number | 'all') => void;
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -57,6 +65,21 @@ export default function HRPayrollTable({
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<PayrollRecord | null>(null);
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  const years = Array.from({ length: 5 }, (_, index) => new Date().getFullYear() - 2 + index);
 
   const { page, limit, total, setPage, setTotal, totalPages } = usePagination(10);
 
@@ -79,8 +102,6 @@ export default function HRPayrollTable({
       const payload = {
         employee_id: id,
         salary_amount: updatedData.salaryPerMonth?.replace(/^[A-Z]{3}\s*/, '').replace(/,/g, ''),
-        status: updatedData.status,
-        paid_date: updatedData.paidDate || null,
         leave_days: updatedData.leaveDays,
       };
 
@@ -236,6 +257,32 @@ export default function HRPayrollTable({
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          <select
+            aria-label="Payroll month"
+            value={selectedMonth}
+            onChange={(event) => onMonthChange(Number(event.target.value))}
+            className="h-10 rounded-xl border border-primary/30 bg-card px-3 text-sm font-medium outline-none"
+          >
+            {months.map((label, index) => (
+              <option key={label} value={index + 1}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Payroll year"
+            value={selectedYear === 'all' ? '' : selectedYear}
+            onChange={(event) =>
+              onYearChange(event.target.value ? Number(event.target.value) : 'all')
+            }
+            className="h-10 rounded-xl border border-primary/30 bg-card px-3 text-sm font-medium outline-none"
+          >
+            {years.map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <Button

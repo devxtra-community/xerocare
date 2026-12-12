@@ -652,6 +652,7 @@ async function runPreMigrations() {
         "approvedBy" UUID,
         "receiptUrl" VARCHAR,
         notes TEXT,
+        "sourceReference" VARCHAR UNIQUE,
         "createdBy" UUID NOT NULL,
         "createdAt" TIMESTAMP DEFAULT NOW(),
         "updatedAt" TIMESTAMP DEFAULT NOW()
@@ -661,6 +662,9 @@ async function runPreMigrations() {
         ADD COLUMN IF NOT EXISTS "isPrepayment" BOOLEAN NOT NULL DEFAULT false,
         ADD COLUMN IF NOT EXISTS "coveredPeriodStart" DATE,
         ADD COLUMN IF NOT EXISTS "coveredPeriodEnd" DATE;
+      ALTER TABLE expense_entries ADD COLUMN IF NOT EXISTS "sourceReference" VARCHAR;
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_expense_entries_source_reference
+        ON expense_entries ("sourceReference") WHERE "sourceReference" IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS depreciation_brand_rules (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
