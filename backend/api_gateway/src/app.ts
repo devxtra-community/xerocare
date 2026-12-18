@@ -65,6 +65,10 @@ app.use(
       ) {
         callback(null, true);
       } else {
+        // Do not log a request body, credentials, or cookies here. The origin
+        // is sufficient to distinguish a browser CORS rejection from a
+        // downstream login/proxy failure.
+        logger.warn('CORS origin rejected', { origin });
         callback(new Error('Not allowed by CORS'));
       }
     },
