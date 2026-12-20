@@ -662,7 +662,7 @@ export const getContractForSigning = async (req: Request, res: Response, next: N
 // period's Bill) rather than a dedicated agreement entity.
 
 function billSigningLinkUrl(token: string): string {
-  return `${requirePublicBase()}/s/b/${token}`;
+  return `${requirePublicBase()}/public/bill/sign/${token}`;
 }
 
 async function issueBillSigningToken(usage: UsageRecord): Promise<{ token: string }> {
@@ -759,7 +759,7 @@ export const getBill = async (req: Request, res: Response, next: NextFunction) =
         // ADMIN/SUPER_ADMIN can view any branch's bill — retry without the branch check.
         const usage = await Source.getRepository(UsageRecord).findOne({
           where: { id: req.params.id as string },
-          relations: ['items'],
+          relations: ['items', 'items.allocation'],
         });
         if (!usage) throw new AppError('Bill not found', 404);
         const invoice = await Source.getRepository(Invoice).findOne({
@@ -1459,10 +1459,18 @@ export const getBillsForContract = async (req: Request, res: Response, next: Nex
     // rows. Return them through this same picker so an approved refundable deposit can
     // settle an unpaid FSMA month from the Receipts queue.
     if (invoice.billType === 'FSMA' && invoice.serviceContractId) {
-      const fsmaInvoices = await Source.getRepository(Invoice).find({
-        where: { serviceContractId: invoice.serviceContractId, billType: BillType.FSMA },
-        order: { createdAt: 'DESC' },
-      });
+      const isSigningDepositInvoice = (
+        await Source.getRepository(InvoiceItem).find({
+          where: { invoice: { id: contractId } },
+          select: ['description'],
+        })
+      ).some((item) => item.description?.startsWith('FSMA Security Deposit ('));
+      const fsmaInvoices = (
+        await Source.getRepository(Invoice).find({
+          where: { serviceContractId: invoice.serviceContractId, billType: BillType.FSMA },
+          order: { createdAt: 'DESC' },
+        })
+      ).filter((row) => !isSigningDepositInvoice || row.id !== contractId);
       const ledgers = fsmaInvoices.length
         ? await Source.getRepository(InvoiceLedger).find({
             where: { invoiceId: In(fsmaInvoices.map((row) => row.id)) },
@@ -1948,15 +1956,17 @@ export const getPendingSalePayments = async (req: Request, res: Response, next: 
     const invoices = invoiceIds.length
       ? await Source.getRepository(Invoice).find({
           where: { id: In(invoiceIds) },
-          select: ['id', 'isDirectSale'],
+          select: ['id', 'isDirectSale', 'billType'],
         })
       : [];
     const directSaleIds = new Set(invoices.filter((i) => i.isDirectSale).map((i) => i.id));
+    const invoiceBillTypes = new Map(invoices.map((i) => [i.id, i.billType ?? null]));
     res.json({
       success: true,
       data: (await attachAdvanceBillStatus(payments)).map((p) => ({
         ...p,
         isDirectSale: directSaleIds.has(p.invoiceId),
+        invoiceBillType: invoiceBillTypes.get(p.invoiceId) ?? null,
       })),
     });
   } catch (err) {
@@ -1997,15 +2007,17 @@ export const getAllSalePaymentsForBranch = async (
     const invoices = invoiceIds.length
       ? await Source.getRepository(Invoice).find({
           where: { id: In(invoiceIds) },
-          select: ['id', 'isDirectSale'],
+          select: ['id', 'isDirectSale', 'billType'],
         })
       : [];
     const directSaleIds = new Set(invoices.filter((i) => i.isDirectSale).map((i) => i.id));
+    const invoiceBillTypes = new Map(invoices.map((i) => [i.id, i.billType ?? null]));
     res.json({
       success: true,
       data: (await attachAdvanceBillStatus(payments)).map((p) => ({
         ...p,
         isDirectSale: directSaleIds.has(p.invoiceId),
+        invoiceBillType: invoiceBillTypes.get(p.invoiceId) ?? null,
       })),
     });
   } catch (err) {
@@ -2209,6 +2221,7 @@ function receiptContextLabel(request: SalePaymentRequest): string | undefined {
     SERVICE_VISIT_CHARGE: 'Service — Visit Charge',
     SERVICE_COMPLETION: 'Service — Completion Payment',
     SERVICE_CONTRACT_FSMA_BILL: 'FSMA — Monthly Bill Collection',
+    SERVICE_CONTRACT_FSMA_ADVANCE: 'FSMA — Advance Payment',
     SERVICE_CONTRACT_SECURITY_DEPOSIT: 'FSMA — Security Deposit',
   };
   return map[ctx] ?? ctx.replace(/_/g, ' ');
@@ -2735,12 +2748,10 @@ export const approveSalePayment = async (req: Request, res: Response, next: Next
           account.currentBalance = Number(account.currentBalance) + bankMovement;
           await queryRunner.manager.save(CashBankAccount, account);
 
-          // The MDR itself, as a merchant expense against 5016 Card Processing Fees.
-          //
-          // Recorded APPROVED with no paidFrom on purpose: the money never left a bank
-          // account of ours, it was withheld at source, and the cashbook entry above is
-          // already net of it. Giving it a paidFrom would deduct the same fee a second
-          // time and put the bank balance out by the fee on every card sale.
+          // The MDR is paid by withholding it from the gross card receipt. Link the
+          // expense to the settlement bank account and mark it paid, but do not post a
+          // separate cashbook payment: the receipt above already represents gross less
+          // fee, so another outflow would reduce the bank balance twice.
           if (isOnlineCard && commission > 0) {
             const expenseNo = `CPF-${request.requestNo}`;
             const already = await queryRunner.manager.findOne(ExpenseEntry, {
@@ -2762,7 +2773,10 @@ export const approveSalePayment = async (req: Request, res: Response, next: Next
                 vatAmount: 0,
                 netAmount: commission,
                 currency: request.currency,
-                status: 'APPROVED',
+                status: 'PAID',
+                paidFrom: account.id,
+                paymentDate: new Date(request.paymentDate),
+                paymentMode: 'ONLINE_PAYMENT',
                 referenceNo: request.transactionReference ?? request.referenceNumber,
                 approvedBy: userId,
                 createdBy: userId,
@@ -2985,14 +2999,20 @@ export const applySecurityDepositToBill = async (
         const targetLedger = await m.findOne(InvoiceLedger, {
           where: { invoiceId: targetInvoice.id },
         });
-        if (targetLedger) {
-          targetLedger.paidAmount = Number(targetLedger.paidAmount) + applyAmount;
-          targetLedger.balanceAmount = Math.max(
-            0,
-            Number(targetLedger.totalAmount) - Number(targetLedger.paidAmount),
-          );
-          await m.save(InvoiceLedger, targetLedger);
-        }
+        const fsmaLedger =
+          targetLedger ??
+          m.create(InvoiceLedger, {
+            invoiceId: targetInvoice.id,
+            totalAmount: Number(targetInvoice.totalAmount),
+            paidAmount: 0,
+            balanceAmount: Number(targetInvoice.totalAmount),
+          });
+        fsmaLedger.paidAmount = Number(fsmaLedger.paidAmount) + applyAmount;
+        fsmaLedger.balanceAmount = Math.max(
+          0,
+          Number(fsmaLedger.totalAmount) - Number(fsmaLedger.paidAmount),
+        );
+        await m.save(InvoiceLedger, fsmaLedger);
         deposit.appliedAmount = Number(deposit.appliedAmount ?? 0) + applyAmount;
         deposit.appliedAt = new Date();
         deposit.appliedById = userId;
@@ -3317,6 +3337,33 @@ export const refundSecurityDeposit = async (req: Request, res: Response, next: N
 };
 
 // ─── Sale Contracts list (Customer Contracts page) ────────────────────────────
+
+/** Product ids already held by an active contract or completed direct sale.
+ * Inventory status updates are event-driven, so this allocation check is the reliable
+ * source for hiding units that must not be selected for another sale. */
+export const getUnavailableDirectSaleProductIds = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const rows: Array<{ productId: string | null; serialNumber: string | null }> =
+      await Source.query(`
+      SELECT DISTINCT "productId" AS "productId", "serialNumber" AS "serialNumber"
+      FROM product_allocations
+      WHERE status = 'ALLOCATED'
+    `);
+    res.json({
+      success: true,
+      data: {
+        productIds: rows.map((row) => row.productId).filter(Boolean),
+        serialNumbers: rows.map((row) => row.serialNumber).filter(Boolean),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
 
 export const getSaleContracts = async (req: Request, res: Response, next: NextFunction) => {
   try {

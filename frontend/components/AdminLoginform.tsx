@@ -43,10 +43,8 @@ export function AdminLoginForm({ className, ...props }: React.ComponentProps<'di
 
       if (res.success) {
         toast.success('Login successful');
-        localStorage.setItem('accessToken', res.accessToken);
-
-        // Set cookie for middleware access
-        document.cookie = `accessToken=${res.accessToken}; path=/; max-age=86400; SameSite=Strict`;
+        // adminLogin has already persisted the token and set the 15-minute
+        // middleware cookie. Do not overwrite it here with a longer lifetime.
 
         // Decode token to get role and route accordingly
         try {

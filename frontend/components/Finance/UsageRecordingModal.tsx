@@ -96,6 +96,97 @@ interface SlabRange {
   rate: number;
 }
 
+type ReplacedMachineUsage = {
+  allocationId: string;
+  serialNumber?: string;
+  startBwA4: number;
+  endBwA4: number;
+  startBwA3: number;
+  endBwA3: number;
+  startColorA4: number;
+  endColorA4: number;
+  startColorA3: number;
+  endColorA3: number;
+  bwDelta: number;
+  clrDelta: number;
+};
+
+function ReplacedMachineUsageCard({
+  machine,
+  mode,
+  rate,
+}: {
+  machine: ReplacedMachineUsage;
+  mode: 'combined' | 'bw' | 'color';
+  rate: number;
+}) {
+  const readings = [
+    {
+      label: 'B&W A4',
+      start: machine.startBwA4,
+      end: machine.endBwA4,
+      delta: machine.endBwA4 - machine.startBwA4,
+      type: 'bw',
+    },
+    {
+      label: 'B&W A3',
+      start: machine.startBwA3,
+      end: machine.endBwA3,
+      delta: machine.endBwA3 - machine.startBwA3,
+      type: 'bw',
+    },
+    {
+      label: 'Color A4',
+      start: machine.startColorA4,
+      end: machine.endColorA4,
+      delta: machine.endColorA4 - machine.startColorA4,
+      type: 'color',
+    },
+    {
+      label: 'Color A3',
+      start: machine.startColorA3,
+      end: machine.endColorA3,
+      delta: machine.endColorA3 - machine.startColorA3,
+      type: 'color',
+    },
+  ].filter((reading) => mode === 'combined' || reading.type === mode);
+  const usage =
+    mode === 'bw'
+      ? machine.bwDelta
+      : mode === 'color'
+        ? machine.clrDelta
+        : machine.bwDelta + machine.clrDelta;
+
+  return (
+    <div className="rounded-md border border-amber-300 bg-amber-50/70 p-3 text-xs text-foreground">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="font-bold">Replaced machine · SN: {machine.serialNumber || '—'}</span>
+        <span className="font-semibold text-amber-800">
+          {usage.toLocaleString()} usage units · {getActiveCurrency()} {(usage * rate).toFixed(2)}
+        </span>
+      </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {readings.map((reading) => (
+          <div key={reading.label} className="rounded border border-amber-200 bg-white px-2.5 py-2">
+            <p className="font-semibold">{reading.label}</p>
+            <p className="mt-1 text-muted-foreground">
+              Start{' '}
+              <span className="font-medium text-foreground">{reading.start.toLocaleString()}</span>
+            </p>
+            <p className="text-muted-foreground">
+              End{' '}
+              <span className="font-medium text-foreground">{reading.end.toLocaleString()}</span>
+            </p>
+            <p className="mt-1 font-bold text-primary">
+              Usage {Math.max(0, reading.delta).toLocaleString()}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const parseSlabs = (ranges: unknown): SlabRange[] => {
   if (Array.isArray(ranges)) return ranges;
   if (typeof ranges === 'string') {
@@ -419,6 +510,71 @@ export default function UsageRecordingModal({
           uniqueItemsMap.set(item.allocationId, item);
         }
       });
+      // Include meter allocations that overlap this bill and any outgoing machine
+      // whose final usage has not yet appeared in an earlier bill.
+      const periodStartDay = start.slice(0, 10);
+      const periodEndDay = end.slice(0, 10);
+      const priorUsage = history
+        .filter(
+          (record) =>
+            record.id !== inv.id &&
+            (record.billType === undefined || record.billType === 'USAGE') &&
+            String(record.periodStart).slice(0, 10) < periodStartDay,
+        )
+        .sort((a, b) => new Date(b.periodStart).getTime() - new Date(a.periodStart).getTime())[0];
+      const priorUsageItems = priorUsage?.items || [];
+      (contract.productAllocations || []).forEach((allocation) => {
+        if (allocation.itemType === 'ACCESSORY' || uniqueItemsMap.has(allocation.id)) return;
+        const allocationStartDay =
+          String(allocation.startTimestamp || '').slice(0, 10) || '0000-00-00';
+        const allocationEndDay = String(allocation.endTimestamp || '').slice(0, 10) || '9999-12-31';
+        const overlapsPeriod =
+          allocationStartDay <= periodEndDay && allocationEndDay >= periodStartDay;
+        const priorItem = priorUsageItems.find((item) => item.allocationId === allocation.id);
+        const priorReadings = priorItem
+          ? [priorItem.endBwA4, priorItem.endBwA3, priorItem.endColorA4, priorItem.endColorA3]
+          : [
+              allocation.initialBwA4,
+              allocation.initialBwA3,
+              allocation.initialColorA4,
+              allocation.initialColorA3,
+            ];
+        const closingReadings = [
+          allocation.currentBwA4,
+          allocation.currentBwA3,
+          allocation.currentColorA4,
+          allocation.currentColorA3,
+        ];
+        const hasUnbilledFinalReading = closingReadings.some(
+          (reading, index) => Number(reading || 0) > Number(priorReadings[index] || 0),
+        );
+        // If the outgoing machine's final usage was missed by the bill created at
+        // replacement time, carry it into the first later bill that ends after the swap.
+        // The previous period's item list makes this a one-time carry-forward.
+        const firstBillAfterReplacement =
+          allocation.status === 'REPLACED' &&
+          allocationEndDay <= periodEndDay &&
+          hasUnbilledFinalReading;
+        if (!overlapsPeriod && !firstBillAfterReplacement) return;
+
+        const startBwA4 = priorItem?.endBwA4 ?? allocation.initialBwA4 ?? 0;
+        const startBwA3 = priorItem?.endBwA3 ?? allocation.initialBwA3 ?? 0;
+        const startColorA4 = priorItem?.endColorA4 ?? allocation.initialColorA4 ?? 0;
+        const startColorA3 = priorItem?.endColorA3 ?? allocation.initialColorA3 ?? 0;
+        uniqueItemsMap.set(allocation.id, {
+          description: allocation.serialNumber || 'Machine',
+          allocationId: allocation.id,
+          allocation,
+          startBwA4,
+          startBwA3,
+          startColorA4,
+          startColorA3,
+          endBwA4: allocation.currentBwA4 ?? startBwA4,
+          endBwA3: allocation.currentBwA3 ?? startBwA3,
+          endColorA4: allocation.currentColorA4 ?? startColorA4,
+          endColorA3: allocation.currentColorA3 ?? startColorA3,
+        } as UsageInvoiceItem);
+      });
       const uniqueItemsList = Array.from(uniqueItemsMap.values()).map((item) => ({
         allocationId: item.allocationId || '',
         serialNumber: item.allocation?.serialNumber,
@@ -498,7 +654,25 @@ export default function UsageRecordingModal({
             // blindly here would re-propagate it into every subsequent period forever — the
             // merge loop's accessory skip never gets a chance to remove it, since an
             // allocation "already in items" is left as-is, not re-validated.
-            .filter((item) => item.allocation?.itemType !== 'ACCESSORY')
+            .filter((item) => {
+              if (item.allocation?.itemType === 'ACCESSORY') return false;
+
+              // Keep a replaced unit in the next bill only when its final meter has
+              // not yet been billed. Once the prior bill already contains the closing
+              // reading, carrying this row forward makes the old machine reappear in
+              // every later month's usage form.
+              const allocation = contract.productAllocations?.find(
+                (candidate) => candidate.id === item.allocationId,
+              );
+              if (allocation?.status !== 'REPLACED') return true;
+
+              return [
+                [allocation.currentBwA4, item.endBwA4],
+                [allocation.currentBwA3, item.endBwA3],
+                [allocation.currentColorA4, item.endColorA4],
+                [allocation.currentColorA3, item.endColorA3],
+              ].some(([closing, billed]) => Number(closing || 0) > Number(billed || 0));
+            })
             .map((item) => ({
               allocationId: item.allocationId,
               serialNumber: item.allocation?.serialNumber,
@@ -657,6 +831,7 @@ export default function UsageRecordingModal({
     historyFetching,
     editingInvoice,
     effectivePrevCounts,
+    prevUsage?.items,
     formData,
   ]);
 
@@ -677,7 +852,16 @@ export default function UsageRecordingModal({
       clrA4,
       clrA3,
       machines: rItems.map((i) => ({
+        allocationId: i.allocationId || i.serialNumber || 'replaced-machine',
         serialNumber: i.serialNumber,
+        startBwA4: i.startBwA4 || 0,
+        endBwA4: i.endBwA4 || 0,
+        startBwA3: i.startBwA3 || 0,
+        endBwA3: i.endBwA3 || 0,
+        startColorA4: i.startColorA4 || 0,
+        endColorA4: i.endColorA4 || 0,
+        startColorA3: i.startColorA3 || 0,
+        endColorA3: i.endColorA3 || 0,
         bwDelta:
           Math.max(0, (i.endBwA4 || 0) - i.startBwA4) +
           Math.max(0, (i.endBwA3 || 0) - i.startBwA3) * 2,
@@ -691,6 +875,96 @@ export default function UsageRecordingModal({
       })),
     };
   }, [formData.items, contract?.productAllocations]);
+
+  const replacementReadingPairs = React.useMemo(() => {
+    const allocations = contract?.productAllocations || [];
+    const periodStart = new Date(formData.billingPeriodStart).getTime();
+    const periodEnd = new Date(formData.billingPeriodEnd).getTime();
+    return allocations
+      .filter((allocation) => {
+        const replacementTime = allocation.endTimestamp
+          ? new Date(allocation.endTimestamp).getTime()
+          : NaN;
+        const oldItem = formData.items.find((item) => item.allocationId === allocation.id);
+        const carriesUnbilledUsage =
+          !!editingInvoice &&
+          !!oldItem &&
+          [
+            [oldItem.startBwA4, oldItem.endBwA4],
+            [oldItem.startBwA3, oldItem.endBwA3],
+            [oldItem.startColorA4, oldItem.endColorA4],
+            [oldItem.startColorA3, oldItem.endColorA3],
+          ].some(([start, end]) => Number(end || 0) > Number(start || 0));
+        return (
+          allocation.status === 'REPLACED' &&
+          ((replacementTime >= periodStart &&
+            replacementTime <= periodEnd + 24 * 60 * 60 * 1000 - 1) ||
+            carriesUnbilledUsage)
+        );
+      })
+      .map((oldAllocation) => {
+        const oldItem = formData.items.find((item) => item.allocationId === oldAllocation.id);
+        const newAllocation = allocations.find(
+          (allocation) => allocation.replacementOfAllocationId === oldAllocation.id,
+        );
+        const newItem = newAllocation
+          ? formData.items.find((item) => item.allocationId === newAllocation.id)
+          : undefined;
+        if (!oldItem || !newAllocation || !newItem) return null;
+
+        const counters = [
+          {
+            label: 'B&W A4',
+            oldStart: oldItem.startBwA4,
+            oldEnd: oldItem.endBwA4 || 0,
+            newStart: newAllocation.initialBwA4 || 0,
+            newEnd: newItem.endBwA4 || 0,
+          },
+          {
+            label: 'B&W A3',
+            oldStart: oldItem.startBwA3,
+            oldEnd: oldItem.endBwA3 || 0,
+            newStart: newAllocation.initialBwA3 || 0,
+            newEnd: newItem.endBwA3 || 0,
+          },
+          {
+            label: 'Colour A4',
+            oldStart: oldItem.startColorA4,
+            oldEnd: oldItem.endColorA4 || 0,
+            newStart: newAllocation.initialColorA4 || 0,
+            newEnd: newItem.endColorA4 || 0,
+          },
+          {
+            label: 'Colour A3',
+            oldStart: oldItem.startColorA3,
+            oldEnd: oldItem.endColorA3 || 0,
+            newStart: newAllocation.initialColorA3 || 0,
+            newEnd: newItem.endColorA3 || 0,
+          },
+        ].map((counter) => ({
+          ...counter,
+          oldUsage: Math.max(0, counter.oldEnd - counter.oldStart),
+          newUsage: Math.max(0, counter.newEnd - counter.newStart),
+        }));
+
+        return {
+          oldSerial: oldAllocation.serialNumber,
+          newSerial: newAllocation.serialNumber,
+          counters,
+          combinedA4Equivalent: counters.reduce(
+            (sum, counter) =>
+              sum + (counter.oldUsage + counter.newUsage) * (counter.label.endsWith('A3') ? 2 : 1),
+            0,
+          ),
+        };
+      })
+      .filter((pair): pair is NonNullable<typeof pair> => pair !== null);
+  }, [
+    contract?.productAllocations,
+    formData.billingPeriodEnd,
+    formData.billingPeriodStart,
+    formData.items,
+  ]);
 
   // Fetch product details when contract changes
   React.useEffect(() => {
@@ -2018,22 +2292,88 @@ export default function UsageRecordingModal({
             )}
 
             {!isSimplifiedLease &&
-              (() => {
-                // Deduplicate by serialNumber for the visibility count
-                const allocatedItems = formData.items.filter((i) => {
-                  const a = contract?.productAllocations?.find((pa) => pa.id === i.allocationId);
-                  return a?.status === 'ALLOCATED';
-                });
-                const uniqueSerials = new Set(
-                  allocatedItems.map((i) => i.serialNumber || i.allocationId),
-                );
-                return uniqueSerials.size > 1;
-              })() && (
+              (replacementReadingPairs.length > 0 ||
+                (() => {
+                  // Deduplicate by serialNumber for the visibility count
+                  const allocatedItems = formData.items.filter((i) => {
+                    const a = contract?.productAllocations?.find((pa) => pa.id === i.allocationId);
+                    return a?.status === 'ALLOCATED';
+                  });
+                  const uniqueSerials = new Set(
+                    allocatedItems.map((i) => i.serialNumber || i.allocationId),
+                  );
+                  return uniqueSerials.size > 1;
+                })()) && (
                 <div className="space-y-4 p-4 rounded-xl bg-muted border border-border">
                   <h3 className="text-sm font-bold text-foreground pb-2 border-b flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-primary" />
-                    Machine-Wise Readings (Required)
+                    Machine-Wise Readings & Replacement Usage
                   </h3>
+                  {replacementReadingPairs.map((pair) => (
+                    <div
+                      key={`${pair.oldSerial}-${pair.newSerial}`}
+                      className="rounded-lg border border-warning/30 bg-card p-3 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-foreground">
+                          Replacement: {pair.oldSerial} → {pair.newSerial}
+                        </div>
+                        <div className="text-xs font-black text-primary">
+                          Combined usage: {pair.combinedA4Equivalent.toLocaleString()} A4-equivalent
+                          copies
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        Old machine usage + new machine usage. A3 copies count as two A4-equivalent
+                        copies, matching the contract billing calculation.
+                      </p>
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[620px] text-[10px]">
+                          <thead>
+                            <tr className="border-b border-border text-muted-foreground">
+                              <th className="py-1.5 text-left font-bold">Counter</th>
+                              <th className="py-1.5 text-right font-bold">Old start</th>
+                              <th className="py-1.5 text-right font-bold">Old final</th>
+                              <th className="py-1.5 text-right font-bold">Old usage</th>
+                              <th className="py-1.5 text-right font-bold">New initial</th>
+                              <th className="py-1.5 text-right font-bold">New current</th>
+                              <th className="py-1.5 text-right font-bold">New usage</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {pair.counters.map((counter) => (
+                              <tr
+                                key={counter.label}
+                                className="border-b border-border/60 last:border-0"
+                              >
+                                <td className="py-1.5 font-semibold text-foreground">
+                                  {counter.label}
+                                </td>
+                                <td className="py-1.5 text-right font-mono">
+                                  {counter.oldStart.toLocaleString()}
+                                </td>
+                                <td className="py-1.5 text-right font-mono">
+                                  {counter.oldEnd.toLocaleString()}
+                                </td>
+                                <td className="py-1.5 text-right font-mono font-bold text-warning">
+                                  {counter.oldUsage.toLocaleString()}
+                                </td>
+                                <td className="py-1.5 text-right font-mono">
+                                  {counter.newStart.toLocaleString()}
+                                </td>
+                                <td className="py-1.5 text-right font-mono">
+                                  {counter.newEnd.toLocaleString()}
+                                </td>
+                                <td className="py-1.5 text-right font-mono font-bold text-success">
+                                  {counter.newUsage.toLocaleString()}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
                   <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
                     {(() => {
                       // Deduplicate items by serialNumber — keep ALLOCATED over REPLACED for same serial
@@ -2047,7 +2387,15 @@ export default function UsageRecordingModal({
                         const startPeriod = new Date(formData.billingPeriodStart).getTime();
                         const endPeriod = new Date(formData.billingPeriodEnd).getTime();
                         const endTs = a.endTimestamp ? new Date(a.endTimestamp).getTime() : 0;
-                        return endTs >= startPeriod && endTs <= endPeriod;
+                        const carriesUnbilledUsage =
+                          !!editingInvoice &&
+                          [
+                            [item.startBwA4, item.endBwA4],
+                            [item.startBwA3, item.endBwA3],
+                            [item.startColorA4, item.endColorA4],
+                            [item.startColorA3, item.endColorA3],
+                          ].some(([start, end]) => Number(end || 0) > Number(start || 0));
+                        return (endTs >= startPeriod && endTs <= endPeriod) || carriesUnbilledUsage;
                       });
                       // Deduplicate by serialNumber — prefer ALLOCATED, then first seen
                       const seenSerials = new Map<string, (typeof filtered)[0]>();
@@ -2395,25 +2743,13 @@ export default function UsageRecordingModal({
                                       {currentDeltaClrA3.toLocaleString()})
                                     </div>
                                   </div>
-                                  {replacedDeltas.machines.map((m, i) => (
-                                    <div
-                                      key={i}
-                                      className="flex flex-col border-b border-border last:border-0 pb-1 mb-1"
-                                    >
-                                      <div className="flex justify-between text-[10px]">
-                                        <span>• Replaced Device (SN: {m.serialNumber})</span>
-                                        <span>
-                                          {(m.bwDelta + m.clrDelta).toLocaleString()} units (
-                                          {getActiveCurrency()}{' '}
-                                          {((m.bwDelta + m.clrDelta) * applicableRate).toFixed(2)})
-                                        </span>
-                                      </div>
-                                      <div className="text-[9px] text-muted-foreground italic pl-2">
-                                        (BW A4: {m.bwA4.toLocaleString()}, A3:{' '}
-                                        {m.bwA3.toLocaleString()} | Color A4:{' '}
-                                        {m.clrA4.toLocaleString()}, A3: {m.clrA3.toLocaleString()})
-                                      </div>
-                                    </div>
+                                  {replacedDeltas.machines.map((m) => (
+                                    <ReplacedMachineUsageCard
+                                      key={m.allocationId}
+                                      machine={m}
+                                      mode="combined"
+                                      rate={applicableRate}
+                                    />
                                   ))}
                                 </div>
 
@@ -2539,24 +2875,13 @@ export default function UsageRecordingModal({
                                       </div>
                                       {replacedDeltas.machines
                                         .filter((m) => m.bwDelta > 0)
-                                        .map((m, i) => (
-                                          <div
-                                            key={i}
-                                            className="flex flex-col border-b border-border last:border-0 pb-1 mb-1"
-                                          >
-                                            <div className="flex justify-between text-[10px]">
-                                              <span>• Replaced Device (SN: {m.serialNumber})</span>
-                                              <span>
-                                                {m.bwDelta.toLocaleString()} units (
-                                                {getActiveCurrency()}{' '}
-                                                {(m.bwDelta * applicableRate).toFixed(2)})
-                                              </span>
-                                            </div>
-                                            <div className="text-[9px] text-muted-foreground italic pl-2">
-                                              (BW A4: {m.bwA4.toLocaleString()}, A3:{' '}
-                                              {m.bwA3.toLocaleString()})
-                                            </div>
-                                          </div>
+                                        .map((m) => (
+                                          <ReplacedMachineUsageCard
+                                            key={m.allocationId}
+                                            machine={m}
+                                            mode="bw"
+                                            rate={applicableRate}
+                                          />
                                         ))}
                                     </div>
 
@@ -2681,24 +3006,13 @@ export default function UsageRecordingModal({
                                       </div>
                                       {replacedDeltas.machines
                                         .filter((m) => m.clrDelta > 0)
-                                        .map((m, i) => (
-                                          <div
-                                            key={i}
-                                            className="flex flex-col border-b border-border last:border-0 pb-1 mb-1"
-                                          >
-                                            <div className="flex justify-between text-[10px]">
-                                              <span>• Replaced Device (SN: {m.serialNumber})</span>
-                                              <span>
-                                                {m.clrDelta.toLocaleString()} units (
-                                                {getActiveCurrency()}{' '}
-                                                {(m.clrDelta * applicableRate).toFixed(2)})
-                                              </span>
-                                            </div>
-                                            <div className="text-[9px] text-muted-foreground italic pl-2">
-                                              (Color A4: {m.clrA4.toLocaleString()}, A3:{' '}
-                                              {m.clrA3.toLocaleString()})
-                                            </div>
-                                          </div>
+                                        .map((m) => (
+                                          <ReplacedMachineUsageCard
+                                            key={m.allocationId}
+                                            machine={m}
+                                            mode="color"
+                                            rate={applicableRate}
+                                          />
                                         ))}
                                     </div>
 

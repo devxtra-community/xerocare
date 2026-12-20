@@ -19,7 +19,13 @@ export const adminLogin = async (req: Request, res: Response, next: NextFunction
     return res.json({
       message: 'Admin login successfully',
       accessToken,
-      data: admin,
+      // Never serialise the entity itself: it contains password_hash and the
+      // relation collection, neither of which belongs in a browser response.
+      data: {
+        id: admin.id,
+        email: admin.email,
+        role: admin.role,
+      },
       success: true,
     });
   } catch (error: unknown) {

@@ -5,6 +5,8 @@ import { Invoice, InvoiceItem } from '@/lib/invoice';
 import { Bill, SalePaymentRequest, PreviousBillSummary } from '@/lib/saleWorkflow';
 import { Letterhead, BANK } from '@/components/shared/documentTemplate';
 import { numberToWords } from '@/lib/numberToWords';
+import { getProductById } from '@/lib/product';
+import { formatModelLabel } from '@/lib/model';
 
 interface Props {
   invoice: Invoice;
@@ -265,8 +267,45 @@ type BillItem = NonNullable<Bill['items']>[number];
  * the swap onwards on its replacement — so both are listed with their own readings
  * rather than collapsed into one line the customer cannot reconcile.
  */
-function MachinesSection({ bill }: { bill: Partial<Bill> }) {
-  const items = bill.items || [];
+function MachinesSection({ bill, invoice }: { bill: Partial<Bill>; invoice: Invoice }) {
+  const items = React.useMemo(() => bill.items || [], [bill.items]);
+  const [modelNames, setModelNames] = React.useState<Record<string, string>>({});
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const allocations = invoice.productAllocations || [];
+    const machines = items
+      .map((item) => {
+        const allocation = allocations.find((candidate) => candidate.id === item.allocationId);
+        return { allocationId: item.allocationId, productId: allocation?.productId };
+      })
+      .filter(
+        (machine): machine is { allocationId: string; productId: string } => !!machine.productId,
+      );
+
+    Promise.all(
+      machines.map(async ({ allocationId, productId }) => {
+        try {
+          const product = await getProductById(productId, { silent: true });
+          const label = product.model
+            ? formatModelLabel(product.model) || product.name
+            : product.name;
+          return [allocationId, label] as const;
+        } catch {
+          return [allocationId, ''] as const;
+        }
+      }),
+    ).then((results) => {
+      if (!cancelled) {
+        setModelNames(Object.fromEntries(results.filter(([, label]) => Boolean(label))));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items, invoice.productAllocations]);
+
   if (items.length === 0) return null;
 
   const outgoing = items.find((it) => it.allocation?.status === 'REPLACED');
@@ -279,6 +318,18 @@ function MachinesSection({ bill }: { bill: Partial<Bill> }) {
     if (it.allocation?.replacementOfAllocationId) return 'Current (installed)';
     return 'Current';
   };
+  const modelOf = (it?: BillItem) => {
+    if (!it) return '—';
+    return (
+      modelNames[it.allocationId] ||
+      invoice.items?.find(
+        (line) =>
+          line.modelId === it.allocation?.modelId &&
+          (line.itemType === 'PRODUCT' || !line.itemType),
+      )?.description ||
+      'Model details unavailable'
+    );
+  };
 
   return (
     <div>
@@ -290,13 +341,22 @@ function MachinesSection({ bill }: { bill: Partial<Bill> }) {
             Machine replaced during this period — {fmtShortDate(replacedOn)}
           </p>
           <p className="mt-1 text-[10px] text-warning leading-relaxed">
-            Both machines are billed here: usage up to the swap on{' '}
-            <span className="font-bold font-mono">{outgoing?.allocation?.serialNumber}</span>, and
-            from the swap onwards on{' '}
-            <span className="font-bold font-mono">{incoming?.allocation?.serialNumber}</span>.
+            Previous machine:{' '}
+            <span className="font-bold">
+              {outgoing?.allocation?.serialNumber} · {modelOf(outgoing)}
+            </span>{' '}
+            (readings through the replacement date); current machine:{' '}
+            <span className="font-bold">
+              {incoming?.allocation?.serialNumber} · {modelOf(incoming)}
+            </span>{' '}
+            (readings from installation onward).
             {incoming?.allocation?.replacementReason
               ? ` Reason: ${incoming.allocation.replacementReason}.`
               : ''}
+          </p>
+          <p className="mt-1 text-[10px] font-semibold text-foreground">
+            Each machine&apos;s opening, closing, and period usage are listed below. The charge
+            breakdown uses the combined period usage from both machines.
           </p>
         </div>
       )}
@@ -329,10 +389,15 @@ function MachinesSection({ bill }: { bill: Partial<Bill> }) {
             {items.map((it, idx) => (
               <React.Fragment key={it.allocationId || idx}>
                 <tr>
-                  <td rowSpan={2} className="p-1.5 align-top font-bold text-foreground font-mono">
-                    {it.allocation?.serialNumber || `Machine ${idx + 1}`}
+                  <td rowSpan={3} className="p-1.5 align-top font-bold text-foreground font-mono">
+                    <span className="block">
+                      {it.allocation?.serialNumber || `Machine ${idx + 1}`}
+                    </span>
+                    <span className="mt-1 block font-sans text-[9px] font-semibold text-muted-foreground">
+                      {modelOf(it)}
+                    </span>
                   </td>
-                  <td rowSpan={2} className="p-1.5 align-top text-foreground">
+                  <td rowSpan={3} className="p-1.5 align-top text-foreground">
                     {roleOf(it)}
                     {it.allocation?.status === 'REPLACED' && it.allocation.endTimestamp && (
                       <span className="block text-[9px] text-warning">
@@ -388,9 +453,64 @@ function MachinesSection({ bill }: { bill: Partial<Bill> }) {
                     {fmtNum(it.endColorA3)}
                   </td>
                 </tr>
+                <tr className="border-b border-border/60 bg-muted/30">
+                  <td className="p-1.5 text-right font-semibold text-primary">
+                    Usage {fmtNum(it.deltaBwA4 ?? Math.max(0, it.endBwA4 - it.startBwA4))}
+                  </td>
+                  <td className="p-1.5 text-right font-semibold text-primary">
+                    Usage {fmtNum(it.deltaBwA3 ?? Math.max(0, it.endBwA3 - it.startBwA3))}
+                  </td>
+                  <td className="p-1.5 text-right font-semibold text-primary">
+                    Usage {fmtNum(it.deltaColorA4 ?? Math.max(0, it.endColorA4 - it.startColorA4))}
+                  </td>
+                  <td className="p-1.5 text-right font-semibold text-primary">
+                    Usage {fmtNum(it.deltaColorA3 ?? Math.max(0, it.endColorA3 - it.startColorA3))}
+                  </td>
+                </tr>
               </React.Fragment>
             ))}
           </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-foreground/20 bg-muted/50 font-black text-foreground">
+              <td colSpan={2} className="p-1.5">
+                Combined usage — all machines
+              </td>
+              <td className="p-1.5 text-right">
+                {fmtNum(
+                  items.reduce(
+                    (sum, it) => sum + (it.deltaBwA4 ?? Math.max(0, it.endBwA4 - it.startBwA4)),
+                    0,
+                  ),
+                )}
+              </td>
+              <td className="p-1.5 text-right">
+                {fmtNum(
+                  items.reduce(
+                    (sum, it) => sum + (it.deltaBwA3 ?? Math.max(0, it.endBwA3 - it.startBwA3)),
+                    0,
+                  ),
+                )}
+              </td>
+              <td className="p-1.5 text-right">
+                {fmtNum(
+                  items.reduce(
+                    (sum, it) =>
+                      sum + (it.deltaColorA4 ?? Math.max(0, it.endColorA4 - it.startColorA4)),
+                    0,
+                  ),
+                )}
+              </td>
+              <td className="p-1.5 text-right">
+                {fmtNum(
+                  items.reduce(
+                    (sum, it) =>
+                      sum + (it.deltaColorA3 ?? Math.max(0, it.endColorA3 - it.startColorA3)),
+                    0,
+                  ),
+                )}
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -533,6 +653,35 @@ function UsageSection({
 
   const months = PERIOD_MONTHS[invoice.rentPeriod || 'MONTHLY'] ?? 1;
 
+  // For a bill that spans a machine replacement, the per-allocation rows are the
+  // authoritative source for usage. Older records (and records created while the
+  // replacement was being finalized) can have contract-level deltas containing only
+  // the currently installed machine's usage even though both machine rows are present.
+  // Rebuild the period deltas from those rows so the printed usage matches the form's
+  // combined total and the Machines section above.
+  const hasReplacementUsage = (bill.items ?? []).some(
+    (item) => item.allocation?.status === 'REPLACED',
+  );
+  const itemDeltas = hasReplacementUsage
+    ? (bill.items ?? []).reduce(
+        (sum, item) => ({
+          bwA4: sum.bwA4 + Number(item.deltaBwA4 ?? Math.max(0, item.endBwA4 - item.startBwA4)),
+          bwA3: sum.bwA3 + Number(item.deltaBwA3 ?? Math.max(0, item.endBwA3 - item.startBwA3)),
+          colorA4:
+            sum.colorA4 +
+            Number(item.deltaColorA4 ?? Math.max(0, item.endColorA4 - item.startColorA4)),
+          colorA3:
+            sum.colorA3 +
+            Number(item.deltaColorA3 ?? Math.max(0, item.endColorA3 - item.startColorA3)),
+        }),
+        { bwA4: 0, bwA3: 0, colorA4: 0, colorA3: 0 },
+      )
+    : null;
+  const bwA4Delta = itemDeltas?.bwA4 ?? Number(bill.bwA4Delta ?? 0);
+  const bwA3Delta = itemDeltas?.bwA3 ?? Number(bill.bwA3Delta ?? 0);
+  const colorA4Delta = itemDeltas?.colorA4 ?? Number(bill.colorA4Delta ?? 0);
+  const colorA3Delta = itemDeltas?.colorA3 ?? Number(bill.colorA3Delta ?? 0);
+
   // Opening side of this period: the previous bill's closing counters. On a contract's
   // very first bill there is none, so fall back to the installation readings captured on
   // the machine allocations — the same starting point the usage engine measures from.
@@ -660,8 +809,8 @@ function UsageSection({
         prevA3: prev.bwA3 + prev.colorA3,
         curA4: Number(bill.bwA4Count ?? 0) + Number(bill.colorA4Count ?? 0),
         curA3: Number(bill.bwA3Count ?? 0) + Number(bill.colorA3Count ?? 0),
-        deltaA4: Number(bill.bwA4Delta ?? 0) + Number(bill.colorA4Delta ?? 0),
-        deltaA3: Number(bill.bwA3Delta ?? 0) + Number(bill.colorA3Delta ?? 0),
+        deltaA4: bwA4Delta + colorA4Delta,
+        deltaA3: bwA3Delta + colorA3Delta,
         discountCopies: discountBw + discountColor,
         limit,
         rate,
@@ -672,13 +821,11 @@ function UsageSection({
     const slabbed = !isFixedLimit; // CPC / CPC_COMBO price off slab tables, not an allowance
     const bwExcess = Math.max(
       0,
-      a4eq(Number(bill.bwA4Delta ?? 0), Number(bill.bwA3Delta ?? 0)) -
-        discountBw -
-        Number(rule.bw?.bwIncludedLimit ?? 0),
+      a4eq(bwA4Delta, bwA3Delta) - discountBw - Number(rule.bw?.bwIncludedLimit ?? 0),
     );
     const colorExcess = Math.max(
       0,
-      a4eq(Number(bill.colorA4Delta ?? 0), Number(bill.colorA3Delta ?? 0)) -
+      a4eq(colorA4Delta, colorA3Delta) -
         discountColor -
         Number(rule.color?.colorIncludedLimit ?? 0),
     );
@@ -690,8 +837,8 @@ function UsageSection({
         prevA3: prev.bwA3,
         curA4: Number(bill.bwA4Count ?? 0),
         curA3: Number(bill.bwA3Count ?? 0),
-        deltaA4: Number(bill.bwA4Delta ?? 0),
-        deltaA3: Number(bill.bwA3Delta ?? 0),
+        deltaA4: bwA4Delta,
+        deltaA3: bwA3Delta,
         discountCopies: discountBw,
         limit: Number(rule.bw?.bwIncludedLimit ?? 0),
         rate: Number(rule.bw?.bwExcessRate ?? 0),
@@ -704,8 +851,8 @@ function UsageSection({
     });
 
     const hasColour =
-      Number(bill.colorA4Delta ?? 0) > 0 ||
-      Number(bill.colorA3Delta ?? 0) > 0 ||
+      colorA4Delta > 0 ||
+      colorA3Delta > 0 ||
       Number(rule.color?.colorIncludedLimit ?? 0) > 0 ||
       Number(rule.color?.colorExcessRate ?? 0) > 0;
     if (hasColour) {
@@ -716,8 +863,8 @@ function UsageSection({
           prevA3: prev.colorA3,
           curA4: Number(bill.colorA4Count ?? 0),
           curA3: Number(bill.colorA3Count ?? 0),
-          deltaA4: Number(bill.colorA4Delta ?? 0),
-          deltaA3: Number(bill.colorA3Delta ?? 0),
+          deltaA4: colorA4Delta,
+          deltaA3: colorA3Delta,
           discountCopies: discountColor,
           limit: Number(rule.color?.colorIncludedLimit ?? 0),
           rate: Number(rule.color?.colorExcessRate ?? 0),
@@ -1131,7 +1278,7 @@ export function BillDocumentBody({
           </>
         ) : (
           <>
-            <MachinesSection bill={bill} />
+            <MachinesSection bill={bill} invoice={invoice} />
             <UsageSection
               bill={bill}
               invoice={invoice}

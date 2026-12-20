@@ -1,6 +1,34 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../config/logger';
 
+const SENSITIVE_RESPONSE_FIELDS = new Set([
+  'password',
+  'password_hash',
+  'passwordhash',
+  'newpassword',
+  'currentpassword',
+  'otp',
+  'token',
+  'accesstoken',
+  'refreshtoken',
+]);
+
+/**
+ * Produces a log-safe copy of response data without changing the response sent
+ * to the client. Recursion is required because login payloads nest user data.
+ */
+const redactResponse = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(redactResponse);
+  if (!value || typeof value !== 'object') return value;
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [
+      key,
+      SENSITIVE_RESPONSE_FIELDS.has(key.toLowerCase()) ? '********' : redactResponse(nestedValue),
+    ]),
+  );
+};
+
 /**
  * Enhanced HTTP request/response logger middleware.
  * Logs incoming requests with their bodies (masked) and outgoing responses.
@@ -53,7 +81,7 @@ export const httpLogger = (req: Request, res: Response, next: NextFunction): voi
         url: req.originalUrl,
         statusCode: res.statusCode,
         duration: `${duration}ms`,
-        response: parsedResponseBody,
+        response: redactResponse(parsedResponseBody),
       },
     );
   });

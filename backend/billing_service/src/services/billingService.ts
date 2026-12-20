@@ -111,7 +111,10 @@ export class BillingService {
       if (actorRole !== 'ADMIN' && (!actorBranchId || invoice.branchId !== actorBranchId)) {
         throw new AppError('You are not authorized to decide quotations for this branch', 403);
       }
-      if (!canDecideServiceQuotation(invoice.status)) {
+      const customerRespondedBeforeFinanceReview =
+        invoice.status === InvoiceStatus.CUSTOMER_ACCEPTED ||
+        invoice.status === InvoiceStatus.CUSTOMER_REJECTED;
+      if (!canDecideServiceQuotation(invoice.status) && !customerRespondedBeforeFinanceReview) {
         throw new AppError('Quotation must be in a pending Finance approval state', 409);
       }
       if (decision === 'REJECTED' && !reason?.trim()) {
@@ -1491,8 +1494,19 @@ export class BillingService {
     const invoice = await this.invoiceRepo.findById(id);
     if (!invoice) throw new AppError('Quotation not found', 404);
 
+    if (invoice.type !== InvoiceType.QUOTATION) {
+      throw new AppError('This link is not for a customer quotation response', 400);
+    }
+
     // Only allow response on quotations that have been sent to the customer
-    const respondableStatuses = [InvoiceStatus.SENT, InvoiceStatus.DRAFT];
+    // Finance-approved quotations are commonly emailed to the customer directly, so
+    // their response must also be accepted without changing the finance decision first.
+    const respondableStatuses = [
+      InvoiceStatus.SENT,
+      InvoiceStatus.DRAFT,
+      InvoiceStatus.EMPLOYEE_APPROVED,
+      InvoiceStatus.FINANCE_APPROVED,
+    ];
     if (
       !respondableStatuses.includes(invoice.status as InvoiceStatus) &&
       (invoice.status as string) !== 'SENT_TO_CUSTOMER'
@@ -3924,6 +3938,23 @@ export class BillingService {
             400,
           );
         }
+
+        // Inventory status changes are event-driven and can lag behind Billing's
+        // active allocation. Treat the allocation as authoritative so a rented,
+        // leased, or already-sold unit is rejected before creating the invoice.
+        const activeAllocation = await this.invoiceRepo.manager.findOne(ProductAllocation, {
+          where: [
+            { productId: item.productId, status: AllocationStatus.ALLOCATED },
+            { serialNumber: item.serialNumber, status: AllocationStatus.ALLOCATED },
+          ],
+          select: ['id'],
+        });
+        if (activeAllocation) {
+          throw new AppError(
+            `Product ${item.serialNumber} is already assigned to a contract or sale. Choose another unit.`,
+            409,
+          );
+        }
       }
 
       if (item.itemType === 'SPARE_PART') {
@@ -4063,24 +4094,34 @@ export class BillingService {
           });
 
           // Create ProductAllocation for safety/billing tracking
-          await queryRunner.manager.insert(ProductAllocation, {
-            contractId: savedInvoice.id,
-            modelId: item.modelId,
-            productId: item.productId,
-            serialNumber: item.serialNumber,
-            // Guaranteed PRODUCT — this whole branch is gated on item.itemType === 'PRODUCT'
-            // above; accessories are a Rent/Lease-only concept this Sale path never sees.
-            itemType: 'PRODUCT',
-            status: AllocationStatus.ALLOCATED,
-            initialBwA4: 0,
-            initialBwA3: 0,
-            initialColorA4: 0,
-            initialColorA3: 0,
-            currentBwA4: 0,
-            currentBwA3: 0,
-            currentColorA4: 0,
-            currentColorA3: 0,
-          });
+          try {
+            await queryRunner.manager.insert(ProductAllocation, {
+              contractId: savedInvoice.id,
+              modelId: item.modelId,
+              productId: item.productId,
+              serialNumber: item.serialNumber,
+              // Guaranteed PRODUCT — this whole branch is gated on item.itemType === 'PRODUCT'
+              // above; accessories are a Rent/Lease-only concept this Sale path never sees.
+              itemType: 'PRODUCT',
+              status: AllocationStatus.ALLOCATED,
+              initialBwA4: 0,
+              initialBwA3: 0,
+              initialColorA4: 0,
+              initialColorA3: 0,
+              currentBwA4: 0,
+              currentBwA3: 0,
+              currentColorA4: 0,
+              currentColorA3: 0,
+            });
+          } catch (err) {
+            if ((err as { code?: string }).code === '23505') {
+              throw new AppError(
+                `Product ${item.serialNumber} was assigned to another contract while this sale was being created. Choose another unit.`,
+                409,
+              );
+            }
+            throw err;
+          }
         } else if (item.itemType === 'SPARE_PART') {
           reductionsToEmit.push({
             sparePartId: item.sparePartId!,
@@ -5187,7 +5228,7 @@ export class BillingService {
     customerId: string;
     branchId: string;
     createdBy: string;
-    serviceContractId: string;
+    serviceContractId?: string;
     billType: BillType;
     description: string;
     amount: number;
@@ -5198,6 +5239,11 @@ export class BillingService {
       referenceNumber?: string;
       remarks?: string;
       cashAccountId?: string;
+      chequeNumber?: string;
+      chequeBankName?: string;
+      chequeDate?: string;
+      isSecurityDeposit?: boolean;
+      paymentContext?: string;
     };
   }): Promise<Invoice> {
     const invoiceNumber = await this.invoiceRepo.generateInvoiceNumber();
@@ -5216,7 +5262,7 @@ export class BillingService {
       customerId: payload.customerId,
       branchId: payload.branchId,
       createdBy: payload.createdBy,
-      serviceContractId: payload.serviceContractId,
+      serviceContractId: payload.serviceContractId ?? null,
       saleType: SaleType.SERVICE,
       billType: payload.billType,
       type: InvoiceType.FINAL,
@@ -5250,9 +5296,19 @@ export class BillingService {
           ? new Date(payload.initialPayment.paymentDate)
           : new Date(),
         referenceNumber: payload.initialPayment.referenceNumber,
-        remarks: payload.initialPayment.remarks || 'Initial payment at contract signing',
+        remarks:
+          payload.initialPayment.remarks ||
+          (payload.initialPayment.isSecurityDeposit
+            ? 'FSMA security deposit at contract signing'
+            : 'Initial payment at contract signing'),
         cashAccountId: payload.initialPayment.cashAccountId,
-        paymentContext: 'SERVICE_CONTRACT_SIGNING',
+        chequeNumber: payload.initialPayment.chequeNumber,
+        chequeBankName: payload.initialPayment.chequeBankName,
+        chequeDate: payload.initialPayment.chequeDate
+          ? new Date(payload.initialPayment.chequeDate)
+          : undefined,
+        isSecurityDeposit: payload.initialPayment.isSecurityDeposit,
+        paymentContext: payload.initialPayment.paymentContext ?? 'SERVICE_CONTRACT_SIGNING',
       });
     }
 

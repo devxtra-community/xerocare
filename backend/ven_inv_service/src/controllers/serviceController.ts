@@ -62,7 +62,7 @@ import axios from 'axios';
 import { sign } from 'jsonwebtoken';
 import { logger } from '../config/logger';
 import { BILLING_ENDPOINTS, CRM_ENDPOINTS } from '../constants/serviceUrls';
-import { firstFsmaBillingDate } from '../utils/dateMath';
+import { addMonthsClamped, firstFsmaBillingDate } from '../utils/dateMath';
 import {
   getFinanceEmployeesByBranch,
   getCustomerName,
@@ -884,7 +884,7 @@ export class ServiceController {
     let contractReferenceId: string | null = null;
     let allocationId: string | null = null;
     let productId: string | null = null;
-    let jobType = JobType.ONSITE;
+    const jobType = JobType.ONSITE;
     let track: 'A' | 'B' = 'B';
     let linkedInvoiceId: string | null = null;
     let warrantyInfo: WarrantyEvaluation | null = null;
@@ -945,7 +945,6 @@ export class ServiceController {
       // Step 1 - Check if machine is on RENT
       if (rentInvoice) {
         serviceContext = ServiceContext.RENT;
-        jobType = JobType.WARRANTY_ONSITE;
         track = 'A';
         linkedInvoiceId = rentInvoice.id;
         allocationId = rentInvoice.allocationId || null;
@@ -1081,11 +1080,6 @@ export class ServiceController {
       }
     }
 
-    // Lock job type to WARRANTY_ONSITE for Track A
-    if (track === 'A') {
-      jobType = JobType.WARRANTY_ONSITE;
-    }
-
     return {
       serviceContext,
       contractReferenceId,
@@ -1130,6 +1124,13 @@ export class ServiceController {
         visitChargeChequeBankName,
         visitChargeChequeDate,
       } = req.body;
+
+      // Work mode is a help-desk choice, independent of the machine's coverage.
+      // Keep the resolver's default for older clients that omit jobType.
+      const requestedJobType = jobType as JobType | undefined;
+      if (requestedJobType && !Object.values(JobType).includes(requestedJobType)) {
+        throw new AppError('Invalid mode of work selected', 400);
+      }
 
       const reportedMeterReading =
         meterReadingAtCreation !== undefined &&
@@ -1229,8 +1230,7 @@ export class ServiceController {
 
       // Every ticket starts OPEN and goes through the same diagnose →
       // finance-approval → customer-approval → complete pipeline, regardless
-      // of whether it turns out to be free/covered — `track` only affects the
-      // WARRANTY_ONSITE jobType lock above, not the ticket lifecycle.
+      // of whether it turns out to be free/covered.
       const status = ServiceTicketStatus.OPEN;
 
       const branchId = req.user.branchId || req.body.branchId;
@@ -1300,7 +1300,7 @@ export class ServiceController {
         contractReferenceId,
         machineType,
         issueDescription,
-        jobType: finalJobType || jobType,
+        jobType: requestedJobType || finalJobType,
         status,
         scheduledVisitDate: scheduledVisitDate ? new Date(scheduledVisitDate) : null,
         createdBy: req.user.userId,
@@ -1843,7 +1843,7 @@ Xerocare Technical Services`;
       if (hasCustomItem) {
         await this.notifyBranchManager(ticket.branchId, {
           title: 'Spare Part Procurement Needed',
-          message: `Ticket ${ticket.ticketNumber} used a custom (off-catalog) part — check if it needs to be procured via RFQ.`,
+          message: `A technician requested an unregistered spare part for ticket ${ticket.ticketNumber}. Please review the estimate and arrange purchase from a vendor.`,
           type: 'ACTION_REQUIRED',
           referenceId: ticket.id,
           referenceType: 'CUSTOM_PART_REQUEST',
@@ -6274,10 +6274,14 @@ Xerocare Technical Services`;
       });
       await contractRepo.save(contract);
 
-      // Every contract (AMC, SMA, FSMA) is invoiced in full for its contractValue at signing,
-      // so Finance can track paid/pending from day one. If an amount was collected at
-      // signing, record it against this same invoice immediately.
-      if (contract.contractValue > 0) {
+      // AMC/SMA are invoiced for their contract value. FSMA has no fixed value, but an
+      // amount collected at signing is a refundable security deposit. Keep its invoice
+      // separate from monthly meter invoices while linking it to this contract so the
+      // existing deposit refund/application workflow can identify the FSMA contract.
+      const initialPayment = req.body.initialPayment;
+      const fsmaSecurityDeposit =
+        fields.contractType === ServiceContractType.FSMA && Number(initialPayment?.amount) > 0;
+      if (contract.contractValue > 0 || fsmaSecurityDeposit) {
         if (branchId) {
           try {
             const token = sign(
@@ -6285,17 +6289,25 @@ Xerocare Technical Services`;
               ACCESS_SECRET as string,
               { expiresIn: '1m' },
             );
-            const initialPayment = req.body.initialPayment;
+            const invoiceAmount = fsmaSecurityDeposit
+              ? Number(initialPayment.amount)
+              : Number(contract.contractValue);
             const response = await axios.post(
               `${BILLING_SERVICE_URL}/invoices/service-contract`,
               {
                 customerId,
                 branchId,
                 createdBy: req.user?.userId || 'SYSTEM',
+                // The deposit invoice is linked to the contract but has no meter readings.
                 serviceContractId: contract.id,
                 billType: fields.contractType,
-                description: `${fields.contractType} Service Contract (${start.toLocaleDateString()} – ${end.toLocaleDateString()})`,
-                amount: contract.contractValue,
+                description: fsmaSecurityDeposit
+                  ? `FSMA Security Deposit (${start.toLocaleDateString()})`
+                  : `${fields.contractType} Service Contract (${start.toLocaleDateString()} – ${end.toLocaleDateString()})`,
+                amount: invoiceAmount,
+                paymentContext: fsmaSecurityDeposit
+                  ? 'SERVICE_CONTRACT_SECURITY_DEPOSIT'
+                  : undefined,
                 initialPayment:
                   initialPayment && Number(initialPayment.amount) > 0
                     ? {
@@ -6303,7 +6315,11 @@ Xerocare Technical Services`;
                         paymentMode: initialPayment.paymentMode,
                         paymentDate: initialPayment.paymentDate,
                         referenceNumber: initialPayment.referenceNumber,
+                        chequeNumber: initialPayment.chequeNumber,
+                        chequeBankName: initialPayment.chequeBankName,
+                        chequeDate: initialPayment.chequeDate,
                         remarks: initialPayment.remarks,
+                        isSecurityDeposit: fsmaSecurityDeposit,
                       }
                     : undefined,
               },
@@ -6834,6 +6850,85 @@ Xerocare Technical Services`;
    * contract — one row per billing_service Invoice, grouped from the
    * ContractMeterReading rows it swept up (see fsmaBillingJob.ts).
    */
+  generateContractBill = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const contract = await Source.getRepository(ServiceContract).findOne({
+        where: { id: req.params.id as string },
+      });
+      if (!contract) throw new AppError('Service Contract not found', 404);
+      if (contract.contractType !== ServiceContractType.FSMA) {
+        throw new AppError('Only FSMA contracts have monthly meter bills.', 400);
+      }
+      const role = req.user?.role || '';
+      if (
+        !['ADMIN', 'SUPER_ADMIN'].includes(role) &&
+        req.user?.branchId &&
+        contract.branchId !== req.user.branchId
+      ) {
+        throw new AppError('Access denied', 403);
+      }
+
+      const readingRepo = Source.getRepository(ContractMeterReading);
+      const pending = await readingRepo.find({
+        where: { contractId: contract.id, billedAt: IsNull() },
+        order: { readingDate: 'ASC' },
+      });
+      const amount =
+        Math.round(
+          pending.reduce((sum, reading) => sum + Number(reading.amountCharged || 0), 0) * 100,
+        ) / 100;
+      if (!pending.length || amount <= 0) {
+        throw new AppError('There are no unbilled FSMA meter charges to invoice.', 400);
+      }
+      if (!contract.branchId) throw new AppError('The contract has no branch assigned.', 400);
+
+      const periodStart = pending[0]?.readingDate;
+      const periodEnd = pending[pending.length - 1]?.readingDate;
+      const description = `FSMA Monthly Bill — ${
+        periodStart ? new Date(periodStart).toLocaleDateString() : ''
+      } to ${periodEnd ? new Date(periodEnd).toLocaleDateString() : ''}`;
+      const token = sign({ userId: 'ven_inv_service', role: 'ADMIN' }, ACCESS_SECRET as string, {
+        expiresIn: '1m',
+      });
+      const response = await axios.post(
+        `${BILLING_SERVICE_URL}/invoices/service-contract`,
+        {
+          customerId: contract.customerId,
+          branchId: contract.branchId,
+          createdBy: req.user?.userId || 'SYSTEM',
+          serviceContractId: contract.id,
+          billType: ServiceContractType.FSMA,
+          description,
+          amount,
+        },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!response.data?.success || !response.data?.data?.id) {
+        throw new AppError('Billing service did not create the FSMA invoice.', 502);
+      }
+
+      const invoiceId = response.data.data.id as string;
+      const billedAt = new Date();
+      for (const reading of pending) {
+        reading.billedAt = billedAt;
+        reading.billingInvoiceId = invoiceId;
+      }
+      await readingRepo.save(pending);
+
+      // A manually raised bill consumes the same readings as the scheduled sweep.
+      // If the cycle was already due, move it forward so the daily job doesn't keep
+      // revisiting this contract after the manual collection.
+      if (contract.nextBillingDate && new Date(contract.nextBillingDate) <= new Date()) {
+        contract.nextBillingDate = addMonthsClamped(new Date(contract.nextBillingDate), 1);
+        await Source.getRepository(ServiceContract).save(contract);
+      }
+
+      return res.status(201).json({ success: true, data: response.data.data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   getContractBills = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;

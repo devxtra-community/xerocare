@@ -74,8 +74,8 @@ function StatusBadge({ status }: { status: string }) {
     EMPLOYEE_APPROVED: 'PENDING REVIEW',
     FINANCE_APPROVED: 'APPROVED',
     FINANCE_REJECTED: 'REJECTED',
-    CUSTOMER_ACCEPTED: 'ACCEPTED',
-    CUSTOMER_REJECTED: 'REJECTED',
+    CUSTOMER_ACCEPTED: 'APPROVED BY CUSTOMER',
+    CUSTOMER_REJECTED: 'REJECTED BY CUSTOMER',
     ACCEPTED: 'APPROVED',
     APPROVED: 'APPROVED',
     REJECTED: 'REJECTED',
@@ -190,7 +190,11 @@ export default function FinanceQuotationTable({
           isFirstLoad.current = false;
         }
 
-        setQuotations(onlyQuotations);
+        setQuotations(
+          onlyQuotations.sort(
+            (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime(),
+          ),
+        );
       } catch (error) {
         console.error(error);
         if (!silent) toast.error('Failed to load quotations.');
@@ -225,7 +229,9 @@ export default function FinanceQuotationTable({
       q.status === 'EMPLOYEE_APPROVED' ||
       q.status === 'PENDING' ||
       q.status === 'VALIDITY_EXTENSION_REQUESTED' ||
-      q.status === 'WAITING_FINANCE_APPROVAL',
+      q.status === 'WAITING_FINANCE_APPROVAL' ||
+      q.status === 'CUSTOMER_ACCEPTED' ||
+      q.status === 'CUSTOMER_REJECTED',
   ).length;
   const approved = quotations.filter(
     (q) =>
@@ -445,7 +451,9 @@ export default function FinanceQuotationTable({
                     q.status === 'EMPLOYEE_APPROVED' ||
                     q.status === 'TRANSACTION_COMPLETED' ||
                     q.status === 'VALIDITY_EXTENSION_REQUESTED' ||
-                    q.status === 'WAITING_FINANCE_APPROVAL';
+                    q.status === 'WAITING_FINANCE_APPROVAL' ||
+                    q.status === 'CUSTOMER_ACCEPTED' ||
+                    q.status === 'CUSTOMER_REJECTED';
                   return (
                     <TableRow
                       key={q.id}
